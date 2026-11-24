@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Puzzles - Chess.com Local</title>
+  <link rel="stylesheet" href="puzzles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <main class="workspace">
+      <!-- Left/Center Interactive Chessboard Stage -->
+      <section class="board-stage">
+        <div class="board-and-bars">
+          <!-- Top Puzzle Meta Bar -->
+          <div class="puzzle-bar top-bar">
+            <div class="puzzle-meta-left">
+              <span id="puzzle-id-pill" class="meta-pill">#-----</span>
+              <span id="puzzle-rating-label" class="meta-rating">Rating: ----</span>
+              <a id="puzzle-lichess-link" class="lichess-ext-link hidden" href="#" target="_blank" rel="noopener noreferrer" title="View source game on Lichess">Source ↗</a>
+            </div>
+            <div id="rush-hud" class="rush-hud hidden">
+              <span id="rush-strikes" class="rush-strikes" aria-label="Strikes"></span>
+              <span id="rush-score-pill" class="rush-score-pill">0</span>
+              <span id="rush-timer-pill" class="rush-timer-pill">3:00</span>
+            </div>
+          </div>
+
+          <!-- Board + Side Controls -->
+          <div class="board-row-center">
+            <div id="board-wrapper" class="board-wrapper">
+              <div id="chessboard" class="chessboard has-board-image" role="grid" aria-label="Puzzle Chessboard"></div>
+              <svg id="board-arrows" class="board-arrows" viewBox="0 0 800 800" aria-hidden="true"></svg>
+              <svg id="board-user-arrows" class="board-arrows board-user-arrows" viewBox="0 0 800 800" aria-hidden="true"></svg>
+              <div id="board-feedback-badge" class="board-feedback-badge hidden"></div>
+
+              <!-- Pawn Promotion Picker Overlay -->
+              <div id="promo-overlay" class="promo-overlay hidden">
+                <div class="promo-card">
+                  <div class="promo-title">Promote to:</div>
+                  <div id="promo-choices" class="promo-choices"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Board Side Controls -->
+            <div class="board-layout-controls">
+              <button id="btn-theme-settings" type="button" class="board-ctrl-icon" title="Board &amp; Piece Theme" aria-label="Theme Settings">
+                <svg viewBox="0 0 24 24" width="16" height="16"><path d="m9.57 20.53-1.17 1.27c-.37.4-.67.43-1.13.17l-1.53-.87c-.47-.27-.57-.57-.43-1.07l.53-1.67c.13-.5.1-.87-.17-1.33l-1.17-2.07c-.27-.47-.57-.67-1.07-.8l-1.73-.4c-.5-.13-.7-.37-.7-.9v-1.77c0-.5.2-.73.7-.87l1.73-.4c.5-.13.8-.33 1.07-.8l1.17-2.07c.27-.47.3-.83.17-1.33l-.53-1.67c-.13-.5-.03-.8.43-1.07l1.53-.87c.47-.27.77-.23 1.13.17l1.17 1.27c.37.4.7.53 1.23.53h2.43c.5 0 .83-.13 1.2-.53l1.17-1.27c.37-.4.67-.43 1.13-.17l1.53.87c.47.27.57.57.43 1.07l-.53 1.67c-.13.5-.1.87.17 1.33l1.17 2.07c.27.47.57.67 1.07.8l1.73.4c.5.13.7.37.7.87v1.77c0 .53-.2.77-.7.9l-1.73.4c-.5.13-.8.33-1.07.8l-1.17 2.07c-.27.47-.3.83-.17 1.33l.53 1.67c.13.5.03.8-.43 1.07l-1.53.87c-.47.27-.77.23-1.13-.17l-1.17-1.27c-.37-.4-.7-.53-1.2-.53h-2.43c-.53 0-.87.13-1.23.53zm2.46-5.03c1.9 0 3.5-1.57 3.5-3.53 0-1.9-1.6-3.47-3.5-3.47-1.93 0-3.5 1.57-3.5 3.47 0 1.97 1.57 3.53 3.5 3.53z" fill="currentColor"/></svg>
+              </button>
+              <button id="btn-flip-board" type="button" class="board-ctrl-icon" title="Flip Board (F)" aria-label="Flip Board">
+                <svg viewBox="0 0 24 24" width="16" height="16"><path d="m18 8.13c0-1.6-.53-2.13-2.13-2.13h-2.43c-1.03 0-1.43-.4-1.43-1.43v-.13c0-1.03.4-1.43 1.43-1.43h2.23c4 0 5.33 1.33 5.33 5.33v8.83h-3zm-7.43 12.87h-2.23c-4 0-5.33-1.33-5.33-5.33v-8.83h3v9.03c0 1.6.53 2.13 2.13 2.13h2.43c1.03 0 1.43.4 1.43 1.43v.13c0 1.03-.4 1.43-1.43 1.43zm-10.14-15.17 3.2-4.07c.67-.83 1.13-.83 1.8 0l3.2 4.1c.57.7.33 1.13-.57 1.13h-7.07c-.93 0-1.13-.43-.57-1.17zm23.14 12.34-3.2 4.07c-.67.83-1.13.83-1.8 0l-3.2-4.1c-.57-.7-.33-1.13.57-1.13h7.07c.93 0 1.13.43.57 1.17z" fill="currentColor"/></svg>
+              </button>
+              <button id="btn-toggle-sound" type="button" class="board-ctrl-icon active" title="Toggle Sounds (M)" aria-label="Toggle Sounds">
+                <svg viewBox="0 0 24 24" width="16" height="16"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" fill="currentColor"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Bottom Player / Turn & Rating Bar -->
+          <div class="puzzle-bar bottom-bar">
+            <div class="turn-indicator">
+              <span id="turn-dot" class="turn-dot white"></span>
+              <span id="turn-label" class="turn-label">White to Move</span>
+            </div>
+            <div class="user-stats-right">
+              <span id="streak-pill" class="streak-pill">Streak: 0</span>
+              <div class="user-rating-box">
+                <span class="ur-label">Puzzle Rating</span>
+                <span id="user-rating-val" class="ur-val">1200</span>
+                <span id="user-rating-delta" class="ur-delta hidden">+12</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Sidebar: Chess.com-Styled Free Puzzles Panel -->
+      <aside class="sidebar">
+        <header class="sidebar-header">
+          <div class="sidebar-top-bar">
+            <div class="header-title-group">
+              <span class="puzzle-green-badge" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="15" height="15">
+                  <path d="M20.5 11H19V7a2 2 0 00-2-2h-4V3.5a2.5 2.5 0 00-5 0V5H4a2 2 0 00-2 2v3.8h1.5a2.7 2.7 0 010 5.4H2V20a2 2 0 002 2h3.8v-1.5a2.7 2.7 0 015.4 0V22H17a2 2 0 002-2v-4h1.5a2.5 2.5 0 000-5z" fill="#ffffff"/>
+                </svg>
+              </span>
+              <h1>Free Puzzles</h1>
+              <span id="bank-count-pill" class="bank-count-pill">4,250</span>
+            </div>
+            <button id="btn-open-review-studio" type="button" class="header-studio-btn" title="Open Game Review Studio">
+              Review ↗
+            </button>
+          </div>
+
+          <!-- 5 Play Mode Tabs -->
+          <div class="mode-tabs" role="tablist">
+            <button id="mode-tab-rated" type="button" class="mode-tab active" data-mode="rated">Rated</button>
+            <button id="mode-tab-mistakes" type="button" class="mode-tab" data-mode="mistakes">Mistakes</button>
+            <button id="mode-tab-themes" type="button" class="mode-tab" data-mode="themes">Themes</button>
+            <button id="mode-tab-rush" type="button" class="mode-tab" data-mode="rush">Rush</button>
+            <button id="mode-tab-daily" type="button" class="mode-tab" data-mode="daily">Live</button>
+          </div>
+        </header>
+
+        <!-- Coach / Status Banner -->
+        <div id="status-banner" class="status-banner prompt">
+          <div id="status-icon" class="status-icon">★</div>
+          <div class="status-copy">
+            <div id="status-headline" class="status-headline">Find the best move!</div>
+            <div id="status-subtext" class="status-subtext"></div>
+          </div>
+        </div>
+
+        <!-- Scrollable Sidebar Body -->
+        <div class="sidebar-body">
+          <!-- Mode Controls: Personal My Mistakes Bank (Shown in 'mistakes' mode) -->
+          <div id="panel-mistakes-info" class="config-card hidden">
+            <div class="mistakes-header-row">
+              <span class="mini-label">Your Game Mistakes</span>
+              <span id="mistakes-bank-count" class="filter-match-hint">0 saved</span>
+            </div>
+            <div id="mistakes-source-desc" class="mistakes-source-desc">
+              Blunders, Mistakes, and Misses from reviewed games appear here.
+            </div>
+          </div>
+
+          <!-- Mode Controls: Themes & Difficulty Filter (Shown in 'themes' mode) -->
+          <div id="panel-themes-config" class="config-card hidden">
+            <div class="form-row">
+              <label for="select-theme-filter">Tactical / Endgame Motif</label>
+              <select id="select-theme-filter" class="select-input"></select>
+            </div>
+            <div class="form-row">
+              <label for="select-difficulty-filter">Difficulty Band</label>
+              <select id="select-difficulty-filter" class="select-input">
+                <option value="all" selected>All Ratings (400 – 3200)</option>
+                <option value="400-999">Beginner (400 – 999)</option>
+                <option value="1000-1399">Intermediate (1000 – 1399)</option>
+                <option value="1400-1799">Club (1400 – 1799)</option>
+                <option value="1800-2199">Advanced (1800 – 2199)</option>
+                <option value="2200-3500">Master (2200+)</option>
+              </select>
+            </div>
+            <div id="theme-match-count" class="filter-match-hint">4,250 matching puzzles</div>
+          </div>
+
+          <!-- Mode Controls: Puzzle Rush (Shown in 'rush' mode) -->
+          <div id="panel-rush-config" class="config-card hidden">
+            <div class="rush-modes-grid">
+              <button type="button" class="rush-mode-card active" data-rush="3m">
+                <strong>3 Min</strong>
+                <span>Blitz Sprint</span>
+                <em id="best-rush-3m">Best: 0</em>
+              </button>
+              <button type="button" class="rush-mode-card" data-rush="5m">
+                <strong>5 Min</strong>
+                <span>Rapid Climb</span>
+                <em id="best-rush-5m">Best: 0</em>
+              </button>
+              <button type="button" class="rush-mode-card" data-rush="survival">
+                <strong>Survival</strong>
+                <span>No Clock · 3 Strikes</span>
+                <em id="best-rush-survival">Best: 0</em>
+              </button>
+            </div>
+            <button id="btn-start-rush" type="button" class="btn-primary-green">Start Puzzle Rush</button>
+          </div>
+
+          <!-- Mode Controls: Live Lichess API (Shown in 'daily' mode) -->
+          <div id="panel-daily-config" class="config-card hidden">
+            <div class="daily-actions-row">
+              <button id="btn-fetch-daily" type="button" class="btn-secondary">Daily Puzzle</button>
+              <button id="btn-fetch-online-next" type="button" class="btn-secondary">Next Online Puzzle</button>
+            </div>
+            <div id="live-api-note" class="filter-match-hint">Live Lichess feed</div>
+          </div>
+
+          <!-- Revealed Theme Tags (Shown once puzzle is solved or in Themes mode) -->
+          <div id="solved-themes-wrap" class="solved-themes-wrap hidden">
+            <div class="mini-label">Tactical Motifs</div>
+            <div id="solved-themes-list" class="theme-tags-list"></div>
+          </div>
+
+          <!-- Puzzle Move Sequence List -->
+          <div class="moves-card">
+            <div class="moves-card-header">
+              <span>Puzzle Moves</span>
+              <div class="moves-header-right">
+                <div id="post-solve-stepper" class="post-solve-stepper hidden">
+                  <button id="btn-step-prev" type="button" class="step-mini-btn" title="Previous Move (Left Arrow)">‹</button>
+                  <button id="btn-step-next" type="button" class="step-mini-btn" title="Next Move (Right Arrow)">›</button>
+                </div>
+                <span id="solved-total-label" class="solved-total-label">Solved: 0</span>
+              </div>
+            </div>
+            <div id="puzzle-moves-list" class="moves-list"></div>
+          </div>
+        </div>
+
+        <!-- Bottom Action Controls -->
+        <footer class="sidebar-footer">
+          <div id="solving-controls" class="footer-row">
+            <button id="btn-hint" type="button" class="btn-secondary">
+              <span>💡 Hint</span>
+            </button>
+            <button id="btn-retry" type="button" class="btn-secondary hidden">
+              <span>↻ Retry</span>
+            </button>
+            <button id="btn-solution" type="button" class="btn-secondary">
+              <span>👁 Solution</span>
+            </button>
+          </div>
+
+          <div id="post-solve-controls" class="post-solve-stack hidden">
+            <button id="btn-next-puzzle" type="button" class="btn-primary-green btn-next-big">
+              <span>Next Puzzle →</span>
+            </button>
+            <button id="btn-analyze-stockfish" type="button" class="btn-secondary btn-full">
+              <span>🔍 Open in Analysis</span>
+            </button>
+          </div>
+        </footer>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Theme & Sound Settings Modal -->
+  <div id="modal-theme" class="modal-backdrop hidden">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2>Board, Pieces &amp; Sound</h2>
+        <button id="btn-close-theme-modal" type="button" class="modal-close" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label for="select-piece-set">Piece Style (38 Official Sets)</label>
+          <select id="select-piece-set" class="select-input"></select>
+        </div>
+        <div class="form-row">
+          <label for="select-sound-theme">Sound Theme</label>
+          <select id="select-sound-theme" class="select-input"></select>
+        </div>
+        <div class="mini-label" style="margin-top:4px;">Board Style (31 Official Boards)</div>
+        <div id="theme-grid" class="theme-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="../review/js/chess.js"></script>
+  <script src="../review/js/pieces.js"></script>
+  <script src="../review/js/sounds.js"></script>
+  <script src="puzzles.js"></script>
+</body>
+</html>

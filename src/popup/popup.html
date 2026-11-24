@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chess.com Local Game Review</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="popup-root">
+    <!-- Chess.com Top Header -->
+    <header class="popup-header">
+      <div class="header-brand">
+        <span class="brand-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15">
+            <path d="M10.5 3a7.5 7.5 0 104.65 13.38l4.73 4.74 1.77-1.77-4.74-4.73A7.5 7.5 0 0010.5 3zm0 2.2l1.45 2.95 3.25.47-2.35 2.29.55 3.24-2.9-1.53-2.9 1.53.55-3.24-2.35-2.29 3.25-.47L10.5 5.2z" fill="#ffffff"/>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <h1>Local Game Review</h1>
+          <span class="brand-sub">Stockfish 19 + WebGPU</span>
+        </div>
+      </div>
+      <span id="ext-version-pill" class="version-pill">v2.1.0</span>
+    </header>
+
+    <!-- Current Chess.com Tab Status Card (Only Opens in New Tab) -->
+    <section id="status-card" class="status-card loading">
+      <div id="status-title" class="status-title">Checking tab...</div>
+      <div id="status-subtitle" class="status-subtitle"></div>
+
+      <div id="primary-actions" class="action-stack hidden">
+        <button id="btn-open-tab" type="button" class="btn-green">
+          <span>Open Game in New Tab</span>
+        </button>
+      </div>
+
+      <div id="studio-actions" class="action-stack hidden">
+        <button id="btn-open-studio" type="button" class="btn-green">
+          <span>Open Game in New Tab</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Two Feature ON/OFF Toggles -->
+    <section class="feature-toggles" aria-label="Features">
+      <div class="section-heading">Features</div>
+
+      <!-- Option 1: OG Spectator Evaluation Bar -->
+      <label class="toggle-row" for="toggle-spectator-eval">
+        <div class="toggle-copy">
+          <span class="toggle-title">Spectator Eval Bar</span>
+        </div>
+        <span class="switch">
+          <input id="toggle-spectator-eval" type="checkbox" checked />
+          <span class="switch-slider"></span>
+        </span>
+      </label>
+
+      <!-- Option 2: Free Unlimited Puzzles -->
+      <label class="toggle-row" for="toggle-free-puzzles">
+        <div class="toggle-copy">
+          <span class="toggle-title">Free Unlimited Puzzles</span>
+        </div>
+        <span class="switch">
+          <input id="toggle-free-puzzles" type="checkbox" checked />
+          <span class="switch-slider"></span>
+        </span>
+      </label>
+
+      <!-- Shown when Free Unlimited Puzzles toggle is ON -->
+      <button id="btn-open-puzzles" type="button" class="btn-puzzles">
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+          <path d="M20.5 11H19V7a2 2 0 00-2-2h-4V3.5a2.5 2.5 0 00-5 0V5H4a2 2 0 00-2 2v3.8h1.5a2.7 2.7 0 010 5.4H2V20a2 2 0 002 2h3.8v-1.5a2.7 2.7 0 015.4 0V22H17a2 2 0 002-2v-4h1.5a2.5 2.5 0 000-5z" fill="currentColor"/>
+        </svg>
+        <span>Open Free Puzzles</span>
+      </button>
+    </section>
+
+    <!-- Quick Local Engine Controls -->
+    <section class="quick-settings">
+      <div class="qs-row">
+        <label for="popup-depth">Review Depth</label>
+        <select id="popup-depth" class="qs-select">
+          <option value="12">Depth 12 (Fast)</option>
+          <option value="14">Depth 14</option>
+          <option value="16" selected>Depth 16 (Standard)</option>
+          <option value="18">Depth 18 (Deep)</option>
+          <option value="20">Depth 20 (Ultra)</option>
+          <option value="22">Depth 22 (Max)</option>
+        </select>
+      </div>
+      <div class="qs-row">
+        <label for="popup-eval-depth">Eval Bar Depth</label>
+        <select id="popup-eval-depth" class="qs-select">
+          <option value="14">Depth 14</option>
+          <option value="18">Depth 18</option>
+          <option value="22" selected>Depth 22</option>
+          <option value="26">Depth 26</option>
+          <option value="infinite">∞ Unlimited</option>
+        </select>
+      </div>
+      <div class="qs-row">
+        <label for="popup-workers">CPU Threads</label>
+        <select id="popup-workers" class="qs-select"></select>
+      </div>
+      <label class="toggle-row qs-toggle-row" for="popup-use-gpu">
+        <span class="qs-toggle-label">CPU + GPU Hybrid</span>
+        <span class="switch">
+          <input id="popup-use-gpu" type="checkbox" checked />
+          <span class="switch-slider"></span>
+        </span>
+      </label>
+    </section>
+
+    <div id="popup-error" class="popup-error hidden"></div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

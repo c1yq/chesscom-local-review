@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Analysis - Chess.com</title>
+  <link rel="stylesheet" href="review.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Main Content: 1:1 Chess.com Board Stage + Right Sidebar (No Custom Left Sidebar) -->
+    <main class="workspace">
+      <!-- Center/Left Board Stage (board-layout-main) -->
+      <section id="board-layout-main" class="board-stage">
+        <div class="board-and-bars">
+          <!-- Top Player Bar -->
+          <div id="player-top" class="player-bar">
+            <div class="player-identity">
+              <div id="top-avatar" class="player-avatar"></div>
+              <div class="player-meta">
+                <div class="player-name-row">
+                  <span id="top-title" class="player-title hidden"></span>
+                  <span id="top-name" class="player-name">Black</span>
+                  <span id="top-rating" class="player-rating"></span>
+                  <span id="top-captures" class="captured-list"></span>
+                  <span id="top-mat-adv" class="mat-adv"></span>
+                </div>
+              </div>
+            </div>
+            <div class="player-right">
+              <span id="top-accuracy-pill" class="accuracy-badge hidden">--%</span>
+              <span id="top-clock" class="clock-pill clock-dark hidden">00:00</span>
+            </div>
+          </div>
+
+          <!-- Eval Bar + 8x8 Chessboard + Board Side Controls Row -->
+          <div class="board-row-center">
+            <!-- Vertical Evaluation Bar + Live Settable Depth (including Unlimited ∞) -->
+            <div id="eval-bar-wrap" class="eval-bar-wrap">
+              <button id="eval-depth-chip" type="button" class="eval-depth-chip" title="Click to set Eval Bar depth">d16</button>
+              <div id="eval-depth-menu" class="eval-depth-menu hidden">
+                <button type="button" class="eval-depth-opt" data-depth="14">d14</button>
+                <button type="button" class="eval-depth-opt active" data-depth="18">d18</button>
+                <button type="button" class="eval-depth-opt" data-depth="22">d22</button>
+                <button type="button" class="eval-depth-opt" data-depth="26">d26</button>
+                <button type="button" class="eval-depth-opt" data-depth="infinite">∞ Unlimited</button>
+              </div>
+              <div id="eval-bar" class="eval-bar" title="Click to set depth">
+                <div id="eval-bar-black" class="eval-fill-black"></div>
+                <div id="eval-bar-white" class="eval-fill-white"></div>
+                <span id="eval-score-top" class="eval-score top"></span>
+                <span id="eval-score-bottom" class="eval-score bottom">0.0</span>
+              </div>
+            </div>
+
+            <!-- Interactive 8x8 Chessboard -->
+            <div id="board-wrapper" class="board-wrapper">
+              <div id="chessboard" class="chessboard has-board-image" role="grid" aria-label="Chessboard"></div>
+              <svg id="board-arrows" class="board-arrows" viewBox="0 0 800 800" aria-hidden="true"></svg>
+              <svg id="board-user-arrows" class="board-arrows board-user-arrows" viewBox="0 0 800 800" aria-hidden="true"></svg>
+              <div id="board-square-badge" class="board-square-badge hidden"></div>
+              <div id="promo-overlay" class="promo-overlay hidden">
+                <div class="promo-card">
+                  <div class="promo-title">Promote to</div>
+                  <div id="promo-choices" class="promo-choices"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 1:1 Chess.com Board Side Controls (Settings Gear & Flip Board at top-right of board, as in Picture 2) -->
+            <div id="board-layout-controls" class="board-layout-controls">
+              <button id="nav-settings-btn" type="button" class="board-ctrl-icon" title="Settings" aria-label="Settings">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                  <path d="m9.57 20.53-1.17 1.27c-.37.4-.67.43-1.13.17l-1.53-.87c-.47-.27-.57-.57-.43-1.07l.53-1.67c.13-.5.1-.87-.17-1.33l-1.17-2.07c-.27-.47-.57-.67-1.07-.8l-1.73-.4c-.5-.13-.7-.37-.7-.9v-1.77c0-.5.2-.73.7-.87l1.73-.4c.5-.13.8-.33 1.07-.8l1.17-2.07c.27-.47.3-.83.17-1.33l-.53-1.67c-.13-.5-.03-.8.43-1.07l1.53-.87c.47-.27.77-.23 1.13.17l1.17 1.27c.37.4.7.53 1.23.53h2.43c.5 0 .83-.13 1.2-.53l1.17-1.27c.37-.4.67-.43 1.13-.17l1.53.87c.47.27.57.57.43 1.07l-.53 1.67c-.13.5-.1.87.17 1.33l1.17 2.07c.27.47.57.67 1.07.8l1.73.4c.5.13.7.37.7.87v1.77c0 .53-.2.77-.7.9l-1.73.4c-.5.13-.8.33-1.07.8l-1.17 2.07c-.27.47-.3.83-.17 1.33l.53 1.67c.13.5.03.8-.43 1.07l-1.53.87c-.47.27-.77.23-1.13-.17l-1.17-1.27c.37-.4-.7-.53-1.2-.53h-2.43c-.53 0-.87.13-1.23.53zm2.46-5.03c1.9 0 3.5-1.57 3.5-3.53 0-1.9-1.6-3.47-3.5-3.47-1.93 0-3.5 1.57-3.5 3.47 0 1.97 1.57 3.53 3.5 3.53z" fill="currentColor"/>
+                </svg>
+              </button>
+              <button id="nav-flip-btn" type="button" class="board-ctrl-icon" title="Flip Board (F)" aria-label="Flip Board">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                  <path d="m18 8.13c0-1.6-.53-2.13-2.13-2.13h-2.43c-1.03 0-1.43-.4-1.43-1.43v-.13c0-1.03.4-1.43 1.43-1.43h2.23c4 0 5.33 1.33 5.33 5.33v8.83h-3zm-7.43 12.87h-2.23c-4 0-5.33-1.33-5.33-5.33v-8.83h3v9.03c0 1.6.53 2.13 2.13 2.13h2.43c1.03 0 1.43.4 1.43 1.43v.13c0 1.03-.4 1.43-1.43 1.43zm-10.14-15.17 3.2-4.07c.67-.83 1.13-.83 1.8 0l3.2 4.1c.57.7.33 1.13-.57 1.13h-7.07c-.93 0-1.13-.43-.57-1.17zm23.14 12.34-3.2 4.07c-.67.83-1.13.83-1.8 0l-3.2-4.1c-.57-.7-.33-1.13.57-1.13h7.07c.93 0 1.13.43.57 1.17z" fill="currentColor"/>
+                </svg>
+              </button>
+              <button id="nav-sound-btn" type="button" class="board-ctrl-icon active" title="Toggle Move Sounds (M)" aria-label="Toggle Sounds">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                  <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" fill="currentColor"/>
+                </svg>
+              </button>
+              <button id="nav-shortcuts-btn" type="button" class="board-ctrl-icon" title="Shortcuts &amp; Board Drawing (?)" aria-label="Shortcuts">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                  <path d="M12 2a10 10 0 100 20 10 10 0 000-20zm.06 15.6a1.25 1.25 0 110-2.5 1.25 1.25 0 010 2.5zm1.72-6.12c-.57.47-.83.85-.83 1.52v.4h-1.8v-.55c0-1.08.43-1.78 1.23-2.38.67-.5 1.07-.86 1.07-1.48 0-.73-.62-1.24-1.48-1.24-.88 0-1.46.46-1.72 1.25l-1.67-.68c.46-1.45 1.72-2.32 3.45-2.32 1.98 0 3.36 1.13 3.36 2.82 0 1.22-.62 2.02-1.61 2.66z" fill="currentColor"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Bottom Player Bar -->
+          <div id="player-bottom" class="player-bar">
+            <div class="player-identity">
+              <div id="bottom-avatar" class="player-avatar"></div>
+              <div class="player-meta">
+                <div class="player-name-row">
+                  <span id="bottom-title" class="player-title hidden"></span>
+                  <span id="bottom-name" class="player-name">White</span>
+                  <span id="bottom-rating" class="player-rating"></span>
+                  <span id="bottom-captures" class="captured-list"></span>
+                  <span id="bottom-mat-adv" class="mat-adv"></span>
+                </div>
+              </div>
+            </div>
+            <div class="player-right">
+              <span id="bottom-accuracy-pill" class="accuracy-badge hidden">--%</span>
+              <span id="bottom-clock" class="clock-pill clock-light hidden">00:00</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Sidebar: 1:1 Chess.com Analysis & Game Review Sidebar (Picture 2) -->
+      <aside class="sidebar">
+        <!-- Top Header Bar (Matches Official Chess.com Game Review & Picture 2 Analysis) -->
+        <header class="sidebar-header">
+          <div class="sidebar-top-title-bar">
+            <button id="btn-header-back" type="button" class="header-back-btn hidden" title="Back to Overview" aria-label="Back">
+              <svg viewBox="0 0 24 24" width="18" height="18"><path d="M15.4 7.4L14 6l-6 6 6 6 1.4-1.4L10.8 12l4.6-4.6z" fill="currentColor"/></svg>
+            </button>
+            <div id="sidebar-title-wrap" class="sidebar-title-center is-review-header">
+              <span id="sidebar-review-badge" class="review-header-green-badge" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16">
+                  <path d="M10.5 3a7.5 7.5 0 104.65 13.38l4.73 4.74 1.77-1.77-4.74-4.73A7.5 7.5 0 0010.5 3zm0 2.2l1.45 2.95 3.25.47-2.35 2.29.55 3.24-2.9-1.53-2.9 1.53.55-3.24-2.35-2.29 3.25-.47L10.5 5.2z" fill="#ffffff"/>
+                </svg>
+              </span>
+              <svg id="sidebar-title-icon" class="hidden" viewBox="0 0 24 24" width="19" height="19">
+                <path d="M10.5 3a7.5 7.5 0 104.65 13.38l4.73 4.74 1.77-1.77-4.74-4.73A7.5 7.5 0 0010.5 3zm0 2.5a5 5 0 110 10 5 5 0 010-10z" fill="currentColor"/>
+              </svg>
+              <span id="sidebar-title-text">Game Review</span>
+            </div>
+            <button id="btn-header-switch-analysis" type="button" class="header-right-search-btn" title="Switch to Self Analysis" aria-label="Self Analysis">
+              <svg viewBox="0 0 24 24" width="18" height="18">
+                <path d="M10.5 3a7.5 7.5 0 104.65 13.38l4.73 4.74 1.77-1.77-4.74-4.73A7.5 7.5 0 0010.5 3zm0 2.5a5 5 0 110 10 5 5 0 010-10zM10 8v2H8v1.5h2v2h1.5v-2h2V10h-2V8H10z" fill="currentColor"/>
+              </svg>
+            </button>
+          </div>
+
+          <!-- 3 Icon+Label Sub-Tabs (Shown in Analysis Mode, matching Picture 2) -->
+          <div id="sidebar-subtabs" class="sidebar-tabs hidden" role="tablist">
+            <button id="tab-btn-moves" class="tab-btn" role="tab" aria-selected="false">
+              <svg viewBox="0 0 24 24" width="18" height="18"><path d="M10.5 3a7.5 7.5 0 104.65 13.38l4.73 4.74 1.77-1.77-4.74-4.73A7.5 7.5 0 0010.5 3zm0 2.5a5 5 0 110 10 5 5 0 010-10z" fill="currentColor"/></svg>
+              <span>Analysis</span>
+            </button>
+            <button id="nav-load-btn" class="tab-btn" role="tab" aria-selected="false">
+              <svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 6a2 2 0 012-2h4l2 2h6a2 2 0 012 2v10a2 2 0 01-2 2H6a2 2 0 01-2-2V6z" fill="currentColor"/></svg>
+              <span>Games</span>
+            </button>
+            <button id="tab-btn-review" class="tab-btn active" role="tab" aria-selected="true">
+              <svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5-4.8-4.6 6.6-.9L12 2.5z" fill="currentColor"/></svg>
+              <span>Review</span>
+            </button>
+          </div>
+
+          <!-- Progress Bar During Local Batch Analysis -->
+          <div id="progress-wrap" class="progress-wrap hidden">
+            <div class="progress-meta">
+              <span id="progress-label">Game Review in progress...</span>
+              <span class="progress-meta-right">
+                <span id="progress-pct">0%</span>
+                <button id="btn-cancel-analysis" type="button" class="progress-cancel-btn" title="Stop Analysis">Cancel</button>
+              </span>
+            </div>
+            <div class="progress-track">
+              <div id="progress-fill" class="progress-fill"></div>
+            </div>
+          </div>
+
+          <!-- Anti-Cheat Live Game Notice Banner -->
+          <div id="live-blocked-banner" class="live-blocked-banner hidden">
+            <strong>Live Game Locked</strong>
+            <p>Unlocks automatically as soon as your match ends.</p>
+          </div>
+        </header>
+
+        <!-- Coach Speech Bubble Section (Shown in Review Tab) -->
+        <div id="coach-section-wrap" class="coach-section">
+          <div class="coach-row">
+            <div id="coach-avatar" class="coach-avatar" aria-hidden="true">
+              <svg viewBox="0 0 72 80" width="68" height="76">
+                <rect x="3" y="5" width="66" height="70" rx="13" fill="#312e2b" stroke="rgba(255,255,255,0.08)" stroke-width="1" />
+                <path d="M13 73c2.5-15 11-22 23-22s20.5 7 23 22" fill="#81b64c" />
+                <path d="M27 51l9 12 9-12-4-2.5-5 6.5-5-6.5z" fill="#ffffff" />
+                <rect x="31.5" y="40" width="9" height="10" rx="4" fill="#e2b48a" />
+                <ellipse cx="36" cy="29.5" rx="12.5" ry="13.8" fill="#f3c9a0" />
+                <path d="M23.2 26.5c.4-9.5 7.5-14 14.5-13.6 6.4.3 11.4 4.5 11.3 13.2-2.2-3.4-5.8-5.2-12.2-5.2-5.8 0-10.6 2-13.6 5.6z" fill="#4a3425" />
+                <rect x="25.2" y="26.4" width="9.4" height="6.4" rx="2" fill="rgba(255,255,255,0.12)" stroke="#262421" stroke-width="1.8" />
+                <rect x="37.4" y="26.4" width="9.4" height="6.4" rx="2" fill="rgba(255,255,255,0.12)" stroke="#262421" stroke-width="1.8" />
+                <line x1="34.6" y1="29.2" x2="37.4" y2="29.2" stroke="#262421" stroke-width="1.7" />
+                <circle cx="29.9" cy="29.6" r="1.35" fill="#262421" />
+                <circle cx="42.1" cy="29.6" r="1.35" fill="#262421" />
+                <path d="M31.5 36.2 Q36 39.2 40.5 36.2" fill="none" stroke="#5a3d2b" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+            </div>
+            <div id="coach-bubble" class="coach-bubble">
+              <div class="coach-bubble-header">
+                <div class="coach-headline-wrap">
+                  <span id="coach-badge-icon" class="coach-badge-icon"></span>
+                  <span id="coach-headline" class="coach-headline">Game Review</span>
+                </div>
+                <div class="coach-pills-right">
+                  <span id="coach-tb-pill" class="coach-tb-pill hidden"></span>
+                  <span id="coach-eval-pill" class="coach-eval-pill">+0.2</span>
+                </div>
+              </div>
+              <p id="coach-text" class="coach-text">
+                Click Start Review or step through moves.
+              </p>
+              <div id="coach-actions-row" class="coach-actions">
+                <button id="btn-show-followup" class="coach-action-btn" disabled>
+                  <svg viewBox="0 0 16 16" width="11" height="11"><path d="M4 2.5l9 5.5-9 5.5V2.5z" fill="currentColor"/></svg>
+                  <span>Show Moves</span>
+                </button>
+                <button id="btn-retry-move" class="coach-action-btn" disabled>
+                  <svg viewBox="0 0 16 16" width="11" height="11"><path d="M8 2.5A5.5 5.5 0 1013.5 8h-1.8A3.7 3.7 0 118 4.3V6.5l3.6-2.9L8 .7v1.8z" fill="currentColor"/></svg>
+                  <span>Retry</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Retry Banner -->
+          <div id="retry-banner" class="banner-alert hidden">
+            <span id="retry-message">Find a better move!</span>
+            <button id="btn-exit-retry" class="banner-link">Skip</button>
+          </div>
+
+          <!-- Practice Mistakes Drill Banner -->
+          <div id="drill-banner" class="banner-alert drill hidden">
+            <span id="drill-progress">Practice Mistakes · 1/3</span>
+            <div class="drill-banner-actions">
+              <button id="btn-drill-next" type="button" class="banner-link hidden">Next Mistake →</button>
+              <button id="btn-exit-drill" type="button" class="banner-link">Exit</button>
+            </div>
+          </div>
+
+          <!-- Variation Banner -->
+          <div id="variation-banner" class="banner-alert variation hidden">
+            <span id="variation-message">Exploring variation</span>
+            <button id="btn-back-to-game" class="banner-link">Back to Game</button>
+          </div>
+        </div>
+
+        <!-- Scrollable Tab Body -->
+        <div class="sidebar-body">
+          <!-- Tab 1: 1:1 Chess.com Review Tab (Overview View + Move-by-Move View) -->
+          <div id="tab-panel-review" class="tab-panel active">
+            <!-- Sub-View 1: Overview Screen (overview-view-component) -->
+            <div id="review-overview-view" class="overview-view-component">
+              <!-- Sleek Pre-Analysis Card (Shown before user clicks Run Game Review; avoids empty "--" boxes) -->
+              <div id="pre-analysis-card" class="pre-analysis-card">
+                <div class="pre-matchup-row">
+                  <div class="pre-player-col">
+                    <div id="pre-white-avatar" class="overview-avatar"></div>
+                    <div id="pre-white-name" class="overview-player-name">White</div>
+                    <div id="pre-white-rating" class="pre-player-rating"></div>
+                  </div>
+                  <div class="pre-vs-col">
+                    <span id="pre-result-badge" class="pre-result-pill">1-0</span>
+                    <span id="pre-moves-count" class="pre-moves-count">0 moves</span>
+                  </div>
+                  <div class="pre-player-col">
+                    <div id="pre-black-avatar" class="overview-avatar"></div>
+                    <div id="pre-black-name" class="overview-player-name">Black</div>
+                    <div id="pre-black-rating" class="pre-player-rating"></div>
+                  </div>
+                </div>
+                <div class="pre-engine-spec">
+                  <div class="pre-engine-line">
+                    <span class="pre-engine-dot"></span>
+                    <strong id="pre-engine-title">Stockfish 19 + WebGPU</strong>
+                  </div>
+                  <div id="pre-engine-meta" class="pre-engine-meta">Depth 16 · CPU + GPU</div>
+                  <div class="pre-quick-links">
+                    <button id="btn-pre-browse" type="button" class="pre-link-btn">Analysis</button>
+                    <button id="btn-pre-settings" type="button" class="pre-link-btn">Settings</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Game Arc Evaluation / Move-Time Chart (game-arc-component) -->
+              <div id="overview-eval-graph-wrap" class="eval-graph-container hidden">
+                <svg id="eval-graph-svg" viewBox="0 0 400 80" preserveAspectRatio="none"></svg>
+                <div id="eval-graph-mode-bar" class="graph-mode-bar hidden">
+                  <button id="btn-graph-mode-eval" type="button" class="graph-mode-btn active">Eval</button>
+                  <button id="btn-graph-mode-time" type="button" class="graph-mode-btn">Time</button>
+                </div>
+                <div id="eval-graph-tooltip" class="eval-graph-tooltip hidden"></div>
+              </div>
+
+              <!-- 1:1 Chess.com 3-Column Game Overview Table (game-overview-component) -->
+              <div id="game-overview-results-card" class="game-overview-component hidden">
+                <!-- Row 1: Usernames -->
+                <div class="overview-row overview-usernames-row">
+                  <div class="overview-col-title">
+                    <span id="result-badge" class="result-pill">1-0</span>
+                  </div>
+                  <div class="overview-col-player">
+                    <div id="rep-white-name" class="overview-player-name">White</div>
+                  </div>
+                  <div class="overview-col-player">
+                    <div id="rep-black-name" class="overview-player-name">Black</div>
+                  </div>
+                </div>
+
+                <!-- Row 2: Players & 46x46 Avatars -->
+                <div class="overview-row overview-avatars-row">
+                  <div class="overview-col-title">
+                    <span class="overview-row-label">Players</span>
+                  </div>
+                  <div class="overview-col-player">
+                    <div id="rep-white-avatar" class="overview-avatar"></div>
+                  </div>
+                  <div class="overview-col-player">
+                    <div id="rep-black-avatar" class="overview-avatar"></div>
+                  </div>
+                </div>
+
+                <!-- Row 3: CAPS2 Accuracy Boxes -->
+                <div class="overview-row overview-accuracy-row">
+                  <div class="overview-col-title">
+                    <span class="overview-row-label">Accuracy</span>
+                  </div>
+                  <div class="overview-col-player">
+                    <div class="acc-score-box white-box">
+                      <span id="rep-white-acc">--</span>
+                    </div>
+                  </div>
+                  <div class="overview-col-player">
+                    <div class="acc-score-box black-box">
+                      <span id="rep-black-acc">--</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Row 3b: Chess.com Rating Percentile Row -->
+                <div class="overview-row overview-percentile-row">
+                  <div class="overview-col-title">
+                    <span class="overview-row-label overview-sub-label">Percentile</span>
+                  </div>
+                  <div class="overview-col-player">
+                    <span id="rep-white-pct" class="percentile-pill">--</span>
+                  </div>
+                  <div class="overview-col-player">
+                    <span id="rep-black-pct" class="percentile-pill">--</span>
+                  </div>
+                </div>
+
+                <hr class="overview-divider" />
+
+                <!-- Rows 4-13: 10 Move Classifications (Official Order: Brilliant, Great, Book, Best, Excellent, Good, Inaccuracy, Mistake, Miss, Blunder) -->
+                <div id="classification-table" class="classification-table"></div>
+
+                <!-- Collapse / Expand Phase Breakdown Chevron (Matches Official Chess.com) -->
+                <div class="overview-collapse-row">
+                  <button id="btn-toggle-phases" type="button" class="overview-chevron-btn" title="Show/Hide Phase Breakdown" aria-label="Toggle Phase Breakdown">
+                    <svg id="phase-chevron-icon" viewBox="0 0 24 24" width="20" height="20">
+                      <path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z" fill="currentColor"/>
+                    </svg>
+                  </button>
+                </div>
+
+                <!-- Rows 15-17: Opening, Middlegame, Endgame (Collapsed by default so entire Review Card fits without scrolling) -->
+                <div id="phase-grid" class="phase-rows hidden"></div>
+
+                <hr class="overview-divider" />
+
+                <!-- Row 14: Game Rating (White & Dark Boxes matching Official Chess.com) -->
+                <div class="overview-row overview-rating-row">
+                  <div class="overview-col-title">
+                    <span class="overview-row-label">Game Rating</span>
+                  </div>
+                  <div class="overview-col-player">
+                    <span id="rep-white-elo" class="rating-pill white-rating">--</span>
+                  </div>
+                  <div class="overview-col-player">
+                    <span id="rep-black-elo" class="rating-pill black-rating">--</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Sub-View 2: Move-by-Move Screen (move-by-move-component) -->
+            <div id="review-move-by-move-view" class="move-by-move-component hidden">
+              <div id="horizontal-move-strip" class="horizontal-move-strip"></div>
+
+              <div class="move-by-move-list-wrap">
+                <div id="review-moves-list" class="moves-list"></div>
+              </div>
+
+              <div class="move-by-move-highlights-row">
+                <button id="btn-back-to-overview" type="button" class="btn-highlights-back">
+                  <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+                    <rect x="2" y="10" width="3.5" height="7" rx="1" fill="currentColor" />
+                    <rect x="8.2" y="4" width="3.5" height="13" rx="1" fill="currentColor" />
+                    <rect x="14.4" y="7" width="3.5" height="10" rx="1" fill="currentColor" />
+                  </svg>
+                  <span>Highlights</span>
+                </button>
+              </div>
+
+              <div class="eval-graph-container move-by-move-arc">
+                <svg id="move-by-move-graph-svg" viewBox="0 0 400 80" preserveAspectRatio="none"></svg>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: 1:1 Chess.com Self-Analysis View (Picture 2) -->
+          <div id="tab-panel-moves" class="tab-panel">
+            <!-- Engine Toggle & Depth/Engine Status Bar (Picture 2: "[v] Analysis ...  depth=21 | Stockfish 19 Lite [gear]") -->
+            <div class="analysis-engine-bar">
+              <div class="analysis-toggle-left">
+                <span class="analysis-switch-pill"><span class="switch-check">✓</span></span>
+                <span class="analysis-toggle-label">Analysis</span>
+              </div>
+              <div class="analysis-engine-right">
+                <span id="live-engine-dot" class="live-engine-dot hidden" aria-hidden="true"></span>
+                <span id="engine-depth-badge" class="depth-inline-text">depth=16</span>
+                <span class="engine-sep">|</span>
+                <span id="engine-status-pill" class="engine-inline-text">Stockfish 19 Lite</span>
+                <button id="btn-inline-settings" type="button" class="inline-gear-btn" title="Engine &amp; Board Settings" aria-label="Settings">
+                  <svg viewBox="0 0 24 24" width="14" height="14">
+                    <path d="m9.57 20.53-1.17 1.27c-.37.4-.67.43-1.13.17l-1.53-.87c-.47-.27-.57-.57-.43-1.07l.53-1.67c.13-.5.1-.87-.17-1.33l-1.17-2.07c-.27-.47-.57-.67-1.07-.8l-1.73-.4c-.5-.13-.7-.37-.7-.9v-1.77c0-.5.2-.73.7-.87l1.73-.4c.5-.13.8-.33 1.07-.8l1.17-2.07c.27-.47.3-.83.17-1.33l-.53-1.67c-.13-.5-.03-.8.43-1.07l1.53-.87c.47-.27.77-.23 1.13.17l1.17 1.27c.37.4.7.53 1.23.53h2.43c.5 0 .83-.13 1.2-.53l1.17-1.27c.37-.4.67-.43 1.13-.17l1.53.87c.47.27.57.57.43 1.07l-.53 1.67c-.13.5-.1.87.17 1.33l1.17 2.07c.27.47.57.67 1.07.8l1.73.4c.5.13.7.37.7.87v1.77c0 .53-.2.77-.7.9l-1.73.4c-.5.13-.8.33-1.07.8l-1.17 2.07c-.27.47-.3.83-.17 1.33l.53 1.67c.13.5.03.8-.43 1.07l-1.53.87c-.47.27-.77.23-1.13-.17l-1.17-1.27c-.37-.4-.7-.53-1.2-.53h-2.43c-.53 0-.87.13-1.23.53zm2.46-5.03c1.9 0 3.5-1.57 3.5-3.53 0-1.9-1.6-3.47-3.5-3.47-1.93 0-3.5 1.57-3.5 3.47 0 1.97 1.57 3.53 3.5 3.53z" fill="currentColor"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Multi-PV Engine Lines Box (Picture 2: "+0.35 1. e4 e5 2. Nf3 Nc6 ...") -->
+            <div id="engine-lines-list" class="engine-lines-list">
+              <div class="engine-line-empty">Analyzing position...</div>
+            </div>
+
+            <!-- Opening Name Row + Collapsible Opening Explorer -->
+            <div id="analysis-opening-bar" class="analysis-opening-bar" title="Click to toggle Opening Explorer">
+              <div class="opening-summary-wrap">
+                <span id="opening-eco" class="eco-tag hidden">A00</span>
+                <span id="opening-name" class="opening-name">Starting Position</span>
+                <span id="opening-left-book-pill" class="left-book-pill hidden">Left Book</span>
+              </div>
+              <button id="btn-toggle-explorer" type="button" class="explorer-toggle-btn" title="Toggle Masters &amp; Book Opening Explorer">
+                <svg class="opening-book-svg" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                  <path d="M6 4h11a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2zm1 3v10h10V7H7zm2 2h6v2H9V9z" fill="currentColor"/>
+                </svg>
+                <span>Explorer</span>
+              </button>
+            </div>
+
+            <div id="opening-explorer-wrap" class="opening-explorer-wrap hidden">
+              <div class="explorer-header-row">
+                <span id="explorer-source-label" class="explorer-source-label">Masters</span>
+                <span id="explorer-games-count" class="explorer-games-count"></span>
+              </div>
+              <div id="explorer-total-bar" class="explorer-total-bar hidden"></div>
+              <div id="opening-explorer-body" class="opening-explorer-body"></div>
+            </div>
+
+            <!-- 7-Piece Syzygy Endgame Tablebase Panel (Auto-shown when <= 7 pieces) -->
+            <div id="tablebase-panel-wrap" class="tablebase-panel-wrap hidden">
+              <div class="explorer-header-row">
+                <span class="explorer-source-label">7-Piece Tablebase</span>
+                <span id="tablebase-headline" class="tb-headline-pill">Draw</span>
+              </div>
+              <div id="tablebase-moves-body" class="tablebase-moves-body"></div>
+            </div>
+
+            <!-- Game Players & Result Sub-Header (Picture 2: "c1yq (1310) - June (75) 1-0" + pencil icon) -->
+            <div class="analysis-game-header-bar">
+              <span id="analysis-match-title" class="analysis-match-title">White - Black 1-0</span>
+              <button id="btn-edit-pgn" type="button" class="inline-gear-btn" title="Load / Edit PGN">
+                <svg viewBox="0 0 24 24" width="14" height="14">
+                  <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1.003 1.003 0 000-1.42l-2.34-2.34a1.003 1.003 0 00-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z" fill="currentColor"/>
+                </svg>
+              </button>
+            </div>
+
+            <!-- Scrollable 2-Column Figurine Move List (Picture 2) -->
+            <div class="analysis-moves-scroll">
+              <div id="moves-list" class="moves-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sidebar Bottom Control Bar (1:1 Chess.com Footer from Picture 2) -->
+        <footer class="sidebar-footer">
+          <!-- Shown on Review Overview Screen: Big Green "Start Review" CTA + Compact Single-Row Sub-Actions -->
+          <div id="footer-overview-cta" class="overview-cta-stack">
+            <button id="btn-start-review" type="button" class="btn-primary-green btn-start-review">
+              <span>Start Review</span>
+            </button>
+            <div id="overview-sub-actions" class="overview-sub-actions hidden">
+              <button id="btn-drill-mistakes" type="button" class="btn-overview-sub btn-drill-mistakes hidden" title="Practice positions where you made mistakes">
+                <svg viewBox="0 0 16 16" width="12" height="12"><path d="M8 2.5A5.5 5.5 0 1013.5 8h-1.8A3.7 3.7 0 118 4.3V6.5l3.6-2.9L8 .7v1.8z" fill="currentColor"/></svg>
+                <span id="btn-drill-mistakes-label">Practice</span>
+              </button>
+              <button id="btn-share-summary-img" type="button" class="btn-overview-sub" title="Copy &amp; Download Shareable Review Summary Card (PNG)">
+                <svg viewBox="0 0 16 16" width="12" height="12"><path d="M2.5 3A1.5 1.5 0 014 1.5h8A1.5 1.5 0 0113.5 3v10a1.5 1.5 0 01-1.5 1.5H4A1.5 1.5 0 012.5 13V3zm2.5 2.5a1.25 1.25 0 100 2.5 1.25 1.25 0 000-2.5zM3.8 12.2h8.4l-2.7-3.6-2.1 2.6-1.4-1.7-2.2 2.7z" fill="currentColor"/></svg>
+                <span id="btn-share-summary-label">Share</span>
+              </button>
+              <button id="btn-rerun-review" type="button" class="btn-overview-sub" title="Re-run local Stockfish 19 Lite + WebGPU analysis">
+                <svg viewBox="0 0 16 16" width="12" height="12"><path d="M8 2.5A5.5 5.5 0 1013.5 8h-1.8A3.7 3.7 0 118 4.3V6.5l3.6-2.9L8 .7v1.8z" fill="currentColor"/></svg>
+                <span>Re-run</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Shown on Review Move-by-Move Screen: "Next" + "Next Key Move" -->
+          <div id="footer-move-cta" class="primary-cta-row hidden">
+            <button id="btn-next-big" type="button" class="btn-primary-green" title="Next Move (Right Arrow)">
+              <span>Next</span>
+            </button>
+            <button id="btn-next-key" type="button" class="btn-key-move" title="Jump to Next Key Move">
+              <span>Next Key Move</span>
+              <svg viewBox="0 0 16 16" width="13" height="13"><path d="M3 3l5 5-5 5V3zm5 0l5 5-5 5V3z" fill="currentColor"/></svg>
+            </button>
+          </div>
+
+          <!-- 4 Large Rounded Transport Buttons (|<, <, >, >| as in Picture 2) -->
+          <div id="footer-playback-controls" class="playback-controls hidden">
+            <button id="btn-first" class="ctrl-btn" title="First move (Home)" aria-label="First move">
+              <svg viewBox="0 0 24 24" width="20" height="20"><path d="M6 6h2.5v12H6V6zm3.5 6l8.5 6V6l-8.5 6z" fill="currentColor"/></svg>
+            </button>
+            <button id="btn-prev" class="ctrl-btn" title="Previous move (Left Arrow)" aria-label="Previous move">
+              <svg viewBox="0 0 24 24" width="20" height="20"><path d="M15.4 7.4L14 6l-6 6 6 6 1.4-1.4L10.8 12l4.6-4.6z" fill="currentColor"/></svg>
+            </button>
+            <button id="btn-next" class="ctrl-btn" title="Next move (Right Arrow)" aria-label="Next move">
+              <svg viewBox="0 0 24 24" width="20" height="20"><path d="M8.6 16.6L13.2 12 8.6 7.4 10 6l6 6-6 6-1.4-1.4z" fill="currentColor"/></svg>
+            </button>
+            <button id="btn-last" class="ctrl-btn" title="Last move (End)" aria-label="Last move">
+              <svg viewBox="0 0 24 24" width="20" height="20"><path d="M15.5 6H18v12h-2.5V6zM6 18l8.5-6L6 6v12z" fill="currentColor"/></svg>
+            </button>
+          </div>
+
+          <!-- Pinned Bottom Secondary Action Bar (Picture 2: "New | Save | Review | ...") -->
+          <div id="footer-bottom-actions" class="sidebar-bottom-actions hidden">
+            <button id="btn-bottom-new" type="button" class="bottom-action-btn" title="Load PGN or Recent Game">
+              <svg viewBox="0 0 24 24" width="15" height="15"><path d="M10.5 3a7.5 7.5 0 104.65 13.38l4.73 4.74 1.77-1.77-4.74-4.73A7.5 7.5 0 0010.5 3zm0 2.5a5 5 0 110 10 5 5 0 010-10zM10 8v2H8v1.5h2v2h1.5v-2h2V10h-2V8H10z" fill="currentColor"/></svg>
+              <span>New</span>
+            </button>
+            <button id="nav-export-btn" type="button" class="bottom-action-btn" title="Copy PGN to Clipboard">
+              <svg viewBox="0 0 24 24" width="15" height="15"><path d="M17 3H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2V7l-4-4zm-5 16a3 3 0 110-6 3 3 0 010 6zm3-10H5V5h10v4z" fill="currentColor"/></svg>
+              <span>Save</span>
+            </button>
+            <button id="nav-review-btn" type="button" class="bottom-action-btn" title="Game Review">
+              <svg viewBox="0 0 24 24" width="15" height="15"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5-4.8-4.6 6.6-.9L12 2.5z" fill="currentColor"/></svg>
+              <span>Review</span>
+            </button>
+            <button id="btn-play" type="button" class="bottom-action-btn" title="Auto-play (Space)">
+              <svg viewBox="0 0 24 24" width="15" height="15"><path d="M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z" fill="currentColor"/></svg>
+            </button>
+          </div>
+        </footer>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Load PGN / Recent & Sample Games Modal -->
+  <div id="modal-load" class="modal-backdrop hidden">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2>Load Game / PGN</h2>
+        <button class="modal-close" data-close-modal="modal-load" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label" for="pgn-input">Paste PGN:</label>
+        <textarea id="pgn-input" class="pgn-textarea" rows="6" placeholder="[Event &quot;Live Chess&quot;]&#10;[White &quot;Player1&quot;]&#10;[Black &quot;Player2&quot;]&#10;[Result &quot;1-0&quot;]&#10;&#10;1. e4 e5 2. Nf3 Nc6 ... 1-0"></textarea>
+        <div id="pgn-error" class="form-error hidden"></div>
+        <div class="modal-actions-row">
+          <button id="btn-import-pgn" class="btn-primary-green">Analyze PGN</button>
+        </div>
+
+        <div id="recent-games-wrap" class="hidden">
+          <hr class="modal-divider" />
+          <div class="recent-header-row">
+            <div class="field-label" style="margin:0;">Your Recent Chess.com Games:</div>
+            <span id="recent-stats-bar" class="recent-stats-bar"></span>
+          </div>
+          <input id="recent-search-input" type="search" class="recent-search-input" placeholder="Filter by player name or result..." />
+          <div id="recent-games-list" class="sample-list"></div>
+        </div>
+
+        <hr class="modal-divider" />
+        <div class="field-label">Sample Games:</div>
+        <div class="sample-list">
+          <button class="sample-btn" data-sample="opera">
+            <strong>Morphy's Opera Game (1858)</strong>
+            <span>Sacrifices, pins &amp; a Brilliant queen finish</span>
+          </button>
+          <button class="sample-btn" data-sample="tactical">
+            <strong>Rapid Club Battle (Blunders &amp; Forks)</strong>
+            <span>Great moves, missed tactics &amp; turnaround</span>
+          </button>
+          <button class="sample-btn" data-sample="italian">
+            <strong>Fried Liver / Two Knights Attack</strong>
+            <span>Sharp tactical opening traps</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 1:1 Chess.com 3-Tab Settings Modal (Picture 3: Engine | Interface | Board) -->
+  <div id="modal-settings" class="modal-backdrop hidden">
+    <div class="modal-dialog settings-modal-dialog">
+      <div class="modal-header">
+        <h2>Settings</h2>
+        <button class="modal-close" data-close-modal="modal-settings" aria-label="Close">✕</button>
+      </div>
+
+      <!-- 3 Top Icon+Text Tabs (Engine | Interface | Board) -->
+      <div class="settings-tabs-bar" role="tablist">
+        <button id="settings-tab-btn-engine" type="button" class="settings-tab-btn active" data-settings-tab="engine">
+          <svg viewBox="0 0 24 24" width="20" height="20">
+            <path d="M4 5h16a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1zm1 2v8h14V7H5zm-2 12h18v2H3v-2z" fill="currentColor"/>
+          </svg>
+          <span>Engine</span>
+        </button>
+        <button id="settings-tab-btn-interface" type="button" class="settings-tab-btn" data-settings-tab="interface">
+          <svg viewBox="0 0 24 24" width="20" height="20">
+            <path d="M3 5a2 2 0 012-2h9a2 2 0 012 2v2h3a2 2 0 012 2v10a2 2 0 01-2 2h-9a2 2 0 01-2-2v-2H5a2 2 0 01-2-2V5zm11 2V5H5v10h3V9a2 2 0 012-2h4zm-4 2v10h9V9h-9z" fill="currentColor"/>
+          </svg>
+          <span>Interface</span>
+        </button>
+        <button id="settings-tab-btn-board" type="button" class="settings-tab-btn" data-settings-tab="board">
+          <svg viewBox="0 0 24 24" width="20" height="20">
+            <path d="M4 4h16v16H4V4zm2 2v3.5h3.5V6H6zm7 0v3.5h3.5V6H13zm-3.5 3.5V13H13V9.5H9.5zm7 0V13H20V9.5h-3.5zM6 13v3.5h3.5V13H6zm7 0v3.5h3.5V13H13zm-3.5 3.5V20H13v-3.5H9.5zm7 0V20H20v-3.5h-3.5z" fill="currentColor"/>
+          </svg>
+          <span>Board</span>
+        </button>
+      </div>
+
+      <div class="modal-body settings-modal-body">
+        <!-- Tab 1: Engine (1:1 with Picture 3) -->
+        <div id="settings-panel-engine" class="settings-tab-panel active">
+          <div class="settings-section-title">GAME REVIEW</div>
+
+          <div class="settings-form-row">
+            <label class="settings-row-label" for="setting-review-engine">Engine</label>
+            <select id="setting-review-engine" class="select-input settings-row-control">
+              <option value="sf19" selected>Stockfish 19 Lite + WebGPU</option>
+            </select>
+          </div>
+
+          <div class="settings-form-row">
+            <label class="settings-row-label" for="setting-use-gpu">
+              CPU + GPU Hybrid <span id="gpu-status-hint" class="settings-sub-hint"></span>
+            </label>
+            <input id="setting-use-gpu" type="checkbox" class="settings-checkbox" checked />
+          </div>
+
+          <div class="settings-form-row">
+            <label class="settings-row-label" for="setting-depth">
+              Review Depth (<span id="setting-depth-val">16</span>)
+            </label>
+            <select id="setting-depth" class="select-input settings-row-control">
+              <option value="12">Depth 12 (Fast)</option>
+              <option value="14">Depth 14</option>
+              <option value="16" selected>Depth 16 (Standard)</option>
+              <option value="18">Depth 18 (Deep)</option>
+              <option value="20">Depth 20 (Ultra)</option>
+              <option value="22">Depth 22 (Max)</option>
+            </select>
+          </div>
+
+          <div class="settings-form-row">
+            <label class="settings-row-label" for="setting-workers">
+              CPU Threads <span id="cpu-threads-hint" class="settings-sub-hint"></span>
+            </label>
+            <select id="setting-workers" class="select-input settings-row-control">
+              <option value="auto" selected>Auto</option>
+            </select>
+          </div>
+
+          <div class="settings-section-title">LIVE ANALYSIS &amp; EVAL BAR</div>
+
+          <div class="settings-form-row">
+            <label class="settings-row-label" for="setting-eval-depth">Eval Bar Depth</label>
+            <select id="setting-eval-depth" class="select-input settings-row-control">
+              <option value="14">Depth 14</option>
+              <option value="18" selected>Depth 18</option>
+              <option value="22">Depth 22</option>
+              <option value="26">Depth 26</option>
+              <option value="infinite">Unlimited (∞)</option>
+            </select>
+          </div>
+
+          <div class="settings-form-row">
+            <label class="settings-row-label" for="setting-max-time">Max Time / Position</label>
+            <select id="setting-max-time" class="select-input settings-row-control">
+              <option value="2000">2 sec</option>
+              <option value="3500">3.5 sec</option>
+              <option value="5000" selected>5 sec</option>
+              <option value="10000">10 sec</option>
+              <option value="300000">Unlimited</option>
+            </select>
+          </div>
+
+          <div class="settings-form-row">
+            <label class="settings-row-label" for="setting-multipv">Number of Lines</label>
+            <select id="setting-multipv" class="select-input settings-row-control">
+              <option value="1">1</option>
+              <option value="2">2</option>
+              <option value="3" selected>3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Tab 2: Interface -->
+        <div id="settings-panel-interface" class="settings-tab-panel hidden">
+          <div class="settings-section-title">AUDIO &amp; LAUNCH</div>
+
+          <div class="settings-form-row">
+            <label class="settings-row-label" for="setting-play-sounds">Play Move Sounds</label>
+            <input id="setting-play-sounds" type="checkbox" class="settings-checkbox" checked />
+          </div>
+
+          <div class="settings-form-row">
+            <label class="settings-row-label" for="select-sound-theme">Sound Theme</label>
+            <select id="select-sound-theme" class="select-input settings-row-control"></select>
+          </div>
+
+          <div class="settings-form-row">
+            <label class="settings-row-label" for="setting-auto-open">Auto-Open After Game Finishes</label>
+            <input id="setting-auto-open" type="checkbox" class="settings-checkbox" />
+          </div>
+
+          <div class="settings-form-row">
+            <label class="settings-row-label" for="setting-open-mode">Launch Mode</label>
+            <select id="setting-open-mode" class="select-input settings-row-control">
+              <option value="tab" selected>New Browser Tab</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Tab 3: Board & Pieces -->
+        <div id="settings-panel-board" class="settings-tab-panel hidden">
+          <div class="settings-section-title">THEME (<span id="synced-theme-label">Synced</span>)</div>
+
+          <div class="settings-form-row">
+            <label class="settings-row-label" for="select-piece-set">Piece Style (38 Sets)</label>
+            <select id="select-piece-set" class="select-input settings-row-control"></select>
+          </div>
+
+          <div class="field-label" style="margin-top:4px;">Board Style (31 Official Boards):</div>
+          <div id="theme-grid" class="theme-grid"></div>
+        </div>
+
+        <div id="settings-status" class="settings-status hidden"></div>
+
+        <div class="modal-actions-row">
+          <button id="btn-reanalyze" type="button" class="btn-secondary">Save &amp; Re-Analyze</button>
+          <button id="btn-save-settings" type="button" class="btn-primary-green">Save</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Export / Share Modal (Annotated PGN, Raw PGN, FEN) -->
+  <div id="modal-export" class="modal-backdrop hidden">
+    <div class="modal-dialog export-modal-dialog">
+      <div class="modal-header">
+        <h2>Export &amp; Share</h2>
+        <button class="modal-close" data-close-modal="modal-export" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label" for="export-fen-input">FEN</label>
+        <div class="export-inline-row">
+          <input id="export-fen-input" type="text" class="select-input export-text-input" readonly />
+          <button id="btn-copy-fen" type="button" class="btn-secondary">Copy FEN</button>
+        </div>
+
+        <label class="field-label" for="export-pgn-preview" style="margin-top:10px;">Annotated PGN</label>
+        <textarea id="export-pgn-preview" class="pgn-textarea" rows="6" readonly></textarea>
+
+        <div id="export-status" class="settings-status hidden"></div>
+
+        <div class="export-actions-grid">
+          <button id="btn-copy-annotated-pgn" type="button" class="btn-primary-green">Copy Annotated PGN</button>
+          <button id="btn-download-summary-png" type="button" class="btn-secondary">Share Summary PNG</button>
+          <button id="btn-download-pgn" type="button" class="btn-secondary">Download .pgn</button>
+          <button id="btn-copy-raw-pgn" type="button" class="btn-secondary">Copy Raw PGN</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Keyboard Shortcuts & Board Drawing Cheat Sheet Modal -->
+  <div id="modal-shortcuts" class="modal-backdrop hidden">
+    <div class="modal-dialog shortcuts-modal-dialog">
+      <div class="modal-header">
+        <h2>Shortcuts &amp; Board Tools</h2>
+        <button class="modal-close" data-close-modal="modal-shortcuts" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="shortcuts-grid">
+          <div class="shortcut-row"><kbd>←</kbd> / <kbd>→</kbd> / <kbd>Wheel</kbd><span>Previous / Next move</span></div>
+          <div class="shortcut-row"><kbd>Drag</kbd> / <kbd>Click</kbd><span>Play variation move or promote pawn</span></div>
+          <div class="shortcut-row"><kbd>Home</kbd> / <kbd>End</kbd><span>Start / End of game</span></div>
+          <div class="shortcut-row"><kbd>Space</kbd><span>Auto-play / Pause</span></div>
+          <div class="shortcut-row"><kbd>F</kbd><span>Flip chessboard</span></div>
+          <div class="shortcut-row"><kbd>A</kbd><span>Toggle Game Review / Analysis</span></div>
+          <div class="shortcut-row"><kbd>K</kbd><span>Jump to Next Key Moment</span></div>
+          <div class="shortcut-row"><kbd>R</kbd><span>Retry current mistake</span></div>
+          <div class="shortcut-row"><kbd>S</kbd><span>Show / Stop follow-up line</span></div>
+          <div class="shortcut-row"><kbd>M</kbd><span>Mute / Unmute sounds</span></div>
+          <div class="shortcut-row"><kbd>Right-Click</kbd><span>Highlight square (Shift=Green, Alt=Blue, Ctrl=Yellow)</span></div>
+          <div class="shortcut-row"><kbd>Right-Drag</kbd><span>Draw Chess.com arrow &amp; L-shaped Knight arrow</span></div>
+          <div class="shortcut-row"><kbd>Left-Click</kbd> / <kbd>Esc</kbd><span>Clear arrows &amp; highlights</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/chess.js"></script>
+  <script src="js/pieces.js"></script>
+  <script src="js/sounds.js"></script>
+  <script src="js/tablebase.js"></script>
+  <script src="js/commentary.js"></script>
+  <script src="js/gpu-engine.js"></script>
+  <script src="js/engine-worker.js"></script>
+  <script src="js/engine-pool.js"></script>
+  <script src="js/analyzer.js"></script>
+  <script src="js/review-app.js"></script>
+</body>
+</html>
