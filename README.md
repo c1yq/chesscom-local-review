@@ -1,6 +1,6 @@
-# Chess.com Local Game Review — v2.4.0
+# Chess.com Local Game Review — v2.4.1
 
-A Chrome / Brave / Edge extension (Manifest V3) that gives you a Chess.com-style **Game Review** for any finished Chess.com game, computed **entirely on your own computer** with Stockfish 19 Lite. It also lets you **play out any mistake or position vs Stockfish**, browse up to **30 saved games** with **one-click Lichess export**, see live **Player Stats** badges (recent W/L/D, hot/cold streaks, rating sparklines, Head-to-Head record, analyzed accuracy, device & account age), an evaluation bar (with best-move arrow toggle) when you **spectate** other people's games, and a free puzzle trainer with 4,250 Lichess puzzles.
+A Chrome / Brave / Edge **and Firefox / LibreWolf (128+)** extension (Manifest V3) that gives you a Chess.com-style **Game Review** for any finished Chess.com game, computed **entirely on your own computer** with Stockfish 19 Lite. It also lets you **play out any mistake or position vs Stockfish**, browse up to **30 saved games** with **one-click Lichess export**, see live **Player Stats** badges (recent W/L/D, hot/cold streaks, rating sparklines, Head-to-Head record, analyzed accuracy, device & account age), an evaluation bar (with best-move arrow toggle) when you **spectate** other people's games, and a free puzzle trainer with 4,250 Lichess puzzles.
 
 ---
 
@@ -28,6 +28,7 @@ A Chrome / Brave / Edge extension (Manifest V3) that gives you a Chess.com-style
 
 ## 1. Install from GitHub Releases
 
+### Chrome / Brave / Edge
 1. Download the latest `chesscom-local-review-v*.zip` from the [**Releases** page](https://github.com/c1yq/chesscom-local-review/releases/latest) (or clone this repo with `git clone https://github.com/c1yq/chesscom-local-review.git`).
 2. Extract the `.zip` into a permanent folder (for example `Documents\chesscom-local-review`). Keep this folder, because your browser loads the extension from it.
 3. Open `chrome://extensions` (Chrome), `brave://extensions` (Brave), or `edge://extensions` (Edge).
@@ -36,6 +37,16 @@ A Chrome / Brave / Edge extension (Manifest V3) that gives you a Chess.com-style
 6. Pin **Chess.com Local Game Review** in your toolbar and refresh any open Chess.com tabs.
 
 **Updating:** Download the new release `.zip`, overwrite the files in your folder, and click the **↻ Reload** icon on the extension card in `chrome://extensions`.
+
+### Firefox / LibreWolf (128+)
+1. Download `chesscom-local-review-v*-firefox.xpi` from [**Releases** page](https://github.com/c1yq/chesscom-local-review/releases/latest) (or run `node scripts/build-packages.js` in the cloned repo to generate `dist/firefox/` and the `.xpi`).
+2. **Try it temporarily in Firefox / LibreWolf:**
+   - Open `about:debugging#/runtime/this-firefox`
+   - Click **Load Temporary Add-on...** and select either `dist/firefox/manifest.json` (from extracted repo/folder) or `chesscom-local-review-v*-firefox.xpi`.
+3. **Permanent install in LibreWolf (unsigned `.xpi`):**
+   - Open `about:config`, search for `xpinstall.signatures.required`, and set it to `false` (available in LibreWolf / Firefox Developer Edition / ESR).
+   - Open `about:addons`, click the gear icon → **Install Add-on From File...**, and select `chesscom-local-review-v*-firefox.xpi`.
+4. **Important for Firefox/LibreWolf MV3:** Click the extension icon in your toolbar (or click **Grant Site Access** in the popup / Manage Extension Permissions) to grant Chess.com & Lichess host permissions, then refresh Chess.com.
 
 ---
 
@@ -58,9 +69,13 @@ Everything opens in a **new tab in the same browser window** and never in a sepa
 
 ```
 chesscom-local-review/
-├── manifest.json                  Extension manifest (MV3): permissions, scripts, CSP
+├── manifest.json                  Chrome/Brave/Edge MV3 manifest: permissions, scripts, CSP
+├── manifest.firefox.json          Firefox/LibreWolf (128+) MV3 manifest (gecko id & Event Page)
 ├── README.md                      This document
 ├── icons/                         Toolbar / store icons (16, 48, 128 px)
+├── scripts/
+│   ├── build-packages.js          Builds Chrome .zip, Firefox .xpi & unpacked dist/firefox/
+│   └── build-lichess-puzzles.js   Rebuilds bundled Lichess puzzles dataset
 │
 ├── src/
 │   ├── background/

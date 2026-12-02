@@ -82,6 +82,23 @@ body {
   gap: 8px;
 }
 
+.permission-card {
+  background: rgba(227, 170, 36, 0.12);
+  border: 1px solid rgba(227, 170, 36, 0.42);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.permission-copy {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: #f3e6c5;
+}
+
 .status-card.ready {
   border-color: rgba(129, 182, 76, 0.45);
 }

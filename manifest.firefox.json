@@ -1,0 +1,79 @@
+{
+  "manifest_version": 3,
+  "name": "Chess.com Local Game Review",
+  "version": "2.4.1",
+  "description": "Local Chess.com Game Review, Play vs Stockfish, Player Stats (W/L/D, Streaks, Sparkline & H2H), Spectator Eval Bar & Free Puzzles.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "chesscom-local-review@c1yq.github.io",
+      "strict_min_version": "128.0"
+    }
+  },
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "tabs",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://*.chess.com/*",
+    "https://*.chesscomfiles.com/*",
+    "https://lichess.org/*",
+    "https://explorer.lichess.ovh/*",
+    "https://tablebase.lichess.ovh/*"
+  ],
+  "background": {
+    "scripts": [
+      "src/review/js/chess.js",
+      "src/review/js/engine-worker.js",
+      "src/review/js/engine-pool.js",
+      "src/offscreen/offscreen.js",
+      "src/background/service-worker.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.chess.com/*"
+      ],
+      "js": [
+        "src/content/page-bridge.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://*.chess.com/*"
+      ],
+      "js": [
+        "src/review/js/chess.js",
+        "src/content/content.js",
+        "src/content/player-stats.js"
+      ],
+      "css": [
+        "src/content/content.css",
+        "src/content/player-stats.css"
+      ],
+      "run_at": "document_idle",
+      "world": "ISOLATED"
+    }
+  ],
+  "action": {
+    "default_title": "Chess.com Local Game Review",
+    "default_popup": "src/popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; img-src 'self' https://*.chesscomfiles.com https://*.chess.com data: blob:; media-src 'self' https://*.chesscomfiles.com https://*.chess.com data: blob:; connect-src 'self' https://*.chesscomfiles.com https://*.chess.com https://lichess.org https://explorer.lichess.ovh https://tablebase.lichess.ovh;"
+  }
+}

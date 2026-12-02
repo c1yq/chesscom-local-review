@@ -2957,26 +2957,34 @@
     window.addEventListener('scroll', onViewportChange, { passive: true });
 
     const onMainWorldState = (e) => {
-      if (e.detail && typeof e.detail === 'object') {
+      let detail = e?.detail;
+      if (typeof detail === 'string') {
+        try {
+          detail = JSON.parse(detail);
+        } catch {
+          detail = null;
+        }
+      }
+      if (detail && typeof detail === 'object') {
         const prevOver = latestMainWorldState?.isGameOver;
         const prevFen = latestMainWorldState?.currentFen;
         const prevFlip = latestMainWorldState?.isFlipped;
         const prevUser = latestMainWorldState?.loggedInUser;
         const prevReadOnly = latestMainWorldState?.isReadOnly;
         const prevMode = latestMainWorldState?.gameMode;
-        latestMainWorldState = e.detail;
+        latestMainWorldState = detail;
 
         if (
-          e.detail.currentFen !== prevFen ||
-          e.detail.isFlipped !== prevFlip ||
-          e.detail.loggedInUser !== prevUser ||
-          e.detail.isReadOnly !== prevReadOnly ||
-          e.detail.gameMode !== prevMode ||
-          e.detail.isGameOver !== prevOver
+          detail.currentFen !== prevFen ||
+          detail.isFlipped !== prevFlip ||
+          detail.loggedInUser !== prevUser ||
+          detail.isReadOnly !== prevReadOnly ||
+          detail.gameMode !== prevMode ||
+          detail.isGameOver !== prevOver
         ) {
           syncSpectatorEvalBar();
         }
-        if (!prevOver && e.detail.isGameOver) {
+        if (!prevOver && detail.isGameOver) {
           checkGameAndAutoLaunch();
         }
       }

@@ -460,7 +460,11 @@
       return detail;
     }
     lastBroadcastSig = sig;
-    window.dispatchEvent(new CustomEvent('CLGR_MAIN_WORLD_STATE', { detail }));
+    let payloadDetail = detail;
+    try {
+      payloadDetail = JSON.stringify(detail);
+    } catch {}
+    window.dispatchEvent(new CustomEvent('CLGR_MAIN_WORLD_STATE', { detail: payloadDetail }));
     return detail;
   }
 

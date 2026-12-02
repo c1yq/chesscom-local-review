@@ -1,5 +1,5 @@
 /**
- * Background Service Worker for Chess.com Local Game Review (v2.4.0).
+ * Background Service Worker for Chess.com Local Game Review (v2.4.1).
  * - Enforces fail-closed post-game and spectator anti-cheat gates.
  * - Persists spectator tab tracking across MV3 service-worker suspend cycles.
  * - Routes verified spectator FEN evaluations to the Offscreen Stockfish 19 Lite worker.
@@ -357,7 +357,40 @@ async function ensureOffscreenDocument() {
   return waitForOffscreenReady(25);
 }
 
+function getLocalSpectatorEngine() {
+  return globalThis.__CLGR_LOCAL_SPECTATOR_ENGINE__ || null;
+}
+
+function forwardSpectatorEvalToTab(message) {
+  if (!message || typeof message !== 'object') return;
+  if (typeof chrome !== 'undefined' && chrome.offscreen) {
+    bumpOffscreenIdleTimer();
+  }
+  if (typeof message.tabId === 'number' && typeof chrome !== 'undefined' && chrome.tabs?.sendMessage) {
+    chrome.tabs.sendMessage(message.tabId, {
+      type: 'SPECTATOR_EVAL_UPDATE',
+      fen: message.fen,
+      requestId: message.requestId,
+      cp: message.cp,
+      mate: message.mate,
+      wdl: message.wdl,
+      depth: message.depth,
+      plyDepth: message.plyDepth,
+      targetDepth: message.targetDepth,
+      bestMoveUci: message.bestMoveUci || null,
+      bestMoveSan: message.bestMoveSan,
+      done: message.done
+    }).catch(() => {});
+  }
+}
+
 async function stopOffscreenEval() {
+  if (typeof chrome === 'undefined' || !chrome.offscreen) {
+    try {
+      getLocalSpectatorEngine()?.stopEval();
+    } catch {}
+    return;
+  }
   try {
     chrome.runtime.sendMessage({ type: 'OFFSCREEN_STOP_EVAL' }).catch(() => {});
   } catch {}
@@ -479,22 +512,38 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
             return;
           }
 
-          const okDoc = await ensureOffscreenDocument();
-          if (!okDoc) {
-            sendResponse({ ok: false, error: 'Offscreen API unavailable.' });
+          const requestedDepth = message.depth ?? s.evalBarDepth ?? 18;
+          if (chrome.offscreen) {
+            const okDoc = await ensureOffscreenDocument();
+            if (!okDoc) {
+              sendResponse({ ok: false, error: 'Offscreen API unavailable.' });
+              return;
+            }
+            await setTrackedSpectatorTabId(tabId);
+            chrome.runtime.sendMessage({
+              type: 'OFFSCREEN_EVAL_FEN',
+              tabId,
+              fen: message.fen,
+              requestId: message.requestId || 0,
+              depth: requestedDepth
+            }).catch(() => {});
+            sendResponse({ ok: true });
             return;
           }
 
-          const requestedDepth = message.depth ?? s.evalBarDepth ?? 18;
+          const localEng = getLocalSpectatorEngine();
+          if (!localEng) {
+            sendResponse({ ok: false, error: 'Offscreen API unavailable.' });
+            return;
+          }
+          localEng.setEmitCallback(forwardSpectatorEvalToTab);
           await setTrackedSpectatorTabId(tabId);
-          chrome.runtime.sendMessage({
-            type: 'OFFSCREEN_EVAL_FEN',
+          localEng.evalFen({
             tabId,
             fen: message.fen,
             requestId: message.requestId || 0,
             depth: requestedDepth
-          }).catch(() => {});
-
+          });
           sendResponse({ ok: true });
         } catch (err) {
           sendResponse({ ok: false, error: err?.message || String(err) });
@@ -510,23 +559,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
     }
 
     if (message.type === 'OFFSCREEN_EVAL_RESULT') {
-      bumpOffscreenIdleTimer();
-      if (typeof message.tabId === 'number' && chrome.tabs?.sendMessage) {
-        chrome.tabs.sendMessage(message.tabId, {
-          type: 'SPECTATOR_EVAL_UPDATE',
-          fen: message.fen,
-          requestId: message.requestId,
-          cp: message.cp,
-          mate: message.mate,
-          wdl: message.wdl,
-          depth: message.depth,
-          plyDepth: message.plyDepth,
-          targetDepth: message.targetDepth,
-          bestMoveUci: message.bestMoveUci || null,
-          bestMoveSan: message.bestMoveSan,
-          done: message.done
-        }).catch(() => {});
-      }
+      forwardSpectatorEvalToTab(message);
       return false;
     }
 

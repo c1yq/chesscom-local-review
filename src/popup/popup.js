@@ -1,5 +1,5 @@
 /**
- * Top-Right Browser Extension Popup for Chess.com Local Game Review (v2.4.0).
+ * Top-Right Browser Extension Popup for Chess.com Local Game Review (v2.4.1).
  * - Opens games or Free Puzzles strictly in a NEW TAB inside the active browser window.
  * - Enforces anti-cheat lock when a live Chess.com game is still in progress.
  */
@@ -22,6 +22,27 @@
   const toggleFreePuzzles = document.getElementById('toggle-free-puzzles');
   const statsIntervalSelect = document.getElementById('popup-stats-interval');
   const btnOpenPuzzles = document.getElementById('btn-open-puzzles');
+  const permissionCard = document.getElementById('permission-card');
+  const btnGrantPermissions = document.getElementById('btn-grant-permissions');
+
+  const REQUIRED_HOST_ORIGINS = [
+    'https://*.chess.com/*',
+    'https://*.chesscomfiles.com/*',
+    'https://lichess.org/*',
+    'https://explorer.lichess.ovh/*',
+    'https://tablebase.lichess.ovh/*'
+  ];
+
+  async function checkHostPermissions() {
+    if (!permissionCard || !chrome.permissions?.contains) return true;
+    try {
+      const hasChess = await chrome.permissions.contains({ origins: ['https://*.chess.com/*'] });
+      permissionCard.classList.toggle('hidden', Boolean(hasChess));
+      return Boolean(hasChess);
+    } catch {
+      return true;
+    }
+  }
 
   function showError(msg) {
     errorEl.textContent = msg;
@@ -282,11 +303,33 @@
     await openExtensionPageInNewTab('src/puzzles/puzzles.html');
   });
 
+  if (btnGrantPermissions) {
+    btnGrantPermissions.addEventListener('click', async () => {
+      if (!chrome.permissions?.request) return;
+      try {
+        const granted = await chrome.permissions.request({ origins: REQUIRED_HOST_ORIGINS });
+        if (granted) {
+          permissionCard?.classList.add('hidden');
+          const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+          if (activeTab?.id && activeTab?.url && /^https:\/\/([^/]+\.)?chess\.com\//i.test(activeTab.url)) {
+            try {
+              await chrome.runtime.sendMessage({ type: 'ENSURE_TAB_SCRIPTS', tabId: activeTab.id });
+            } catch {}
+          }
+          await inspectCurrentChessComTab();
+        }
+      } catch (err) {
+        showError(err?.message || 'Could not grant site access permissions.');
+      }
+    });
+  }
+
   document.addEventListener('DOMContentLoaded', async () => {
     const manifest = chrome.runtime.getManifest?.();
     const vEl = document.getElementById('ext-version-pill');
     if (manifest?.version && vEl) vEl.textContent = `v${manifest.version}`;
 
+    await checkHostPermissions();
     await loadQuickSettings();
     await inspectCurrentChessComTab();
   });

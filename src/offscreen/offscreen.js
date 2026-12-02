@@ -25,6 +25,7 @@
   let initPromise = null;
   let useFallback = false;
   let activeSeq = 0;
+  let directEmitCallback = null;
 
   function cacheGet(fen) {
     if (!evalCache.has(fen)) return null;
@@ -62,6 +63,12 @@
   }
 
   function emitResult(payload) {
+    if (typeof directEmitCallback === 'function') {
+      try {
+        directEmitCallback(payload);
+      } catch {}
+      return;
+    }
     try {
       chrome.runtime.sendMessage({
         type: 'OFFSCREEN_EVAL_RESULT',
@@ -194,27 +201,42 @@
     });
   }
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (!message || typeof message !== 'object') return false;
-
-    if (message.type === 'OFFSCREEN_PING') {
-      sendResponse({ ok: true, ready: true });
-      return false;
-    }
-
-    if (message.type === 'OFFSCREEN_EVAL_FEN') {
-      handleEvalFen(message);
-      sendResponse({ ok: true });
-      return false;
-    }
-
-    if (message.type === 'OFFSCREEN_STOP_EVAL') {
+  globalThis.__CLGR_LOCAL_SPECTATOR_ENGINE__ = {
+    evalFen(msg) {
+      return handleEvalFen(msg);
+    },
+    stopEval() {
       activeSeq++;
       if (worker) worker.stop();
-      sendResponse({ ok: true });
-      return false;
+    },
+    setEmitCallback(fn) {
+      directEmitCallback = typeof fn === 'function' ? fn : null;
     }
+  };
 
-    return false;
-  });
+  if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
+    chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+      if (!message || typeof message !== 'object') return false;
+
+      if (message.type === 'OFFSCREEN_PING') {
+        sendResponse({ ok: true, ready: true });
+        return false;
+      }
+
+      if (message.type === 'OFFSCREEN_EVAL_FEN') {
+        handleEvalFen(message);
+        sendResponse({ ok: true });
+        return false;
+      }
+
+      if (message.type === 'OFFSCREEN_STOP_EVAL') {
+        activeSeq++;
+        if (worker) worker.stop();
+        sendResponse({ ok: true });
+        return false;
+      }
+
+      return false;
+    });
+  }
 })();

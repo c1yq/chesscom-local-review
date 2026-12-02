@@ -724,7 +724,7 @@ async function runAll() {
 
   await test('v1.7.0 QoL & features: isCheck sound, TCN clocks, storage pruning, ECO book continuations, Left Book & My Mistakes extractor', async () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.strictEqual(manifest.version, '2.4.0');
+    assert.strictEqual(manifest.version, '2.4.1');
     assert.ok(manifest.host_permissions.includes('https://explorer.lichess.ovh/*'));
     assert.ok(manifest.content_security_policy.extension_pages.includes('https://explorer.lichess.ovh'));
 
@@ -802,7 +802,7 @@ async function runAll() {
 
   await test('v1.8.0 Pure CPU Stockfish 19 Lite engine, 7-Piece Syzygy Tablebase, SEE move accuracy & Unlimited Eval Bar depth', async () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.strictEqual(manifest.version, '2.4.0');
+    assert.strictEqual(manifest.version, '2.4.1');
     assert.ok(manifest.host_permissions.includes('https://tablebase.lichess.ovh/*'));
     assert.ok(manifest.content_security_policy.extension_pages.includes('https://tablebase.lichess.ovh'));
     assert.strictEqual(fs.existsSync(path.join(ROOT, 'src/review/js/gpu-engine.js')), false, 'gpu-engine.js must be removed');
@@ -1605,6 +1605,86 @@ async function runAll() {
       }
     };
     walkSrc(path.join(ROOT, 'src'));
+  });
+
+  await test('Firefox / LibreWolf MV3 manifest, Xray-safe bridge serialization, local Event-Page Stockfish fallback & popup permissions', () => {
+    const chromeManifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
+    const ffManifestPath = path.join(ROOT, 'manifest.firefox.json');
+    assert.ok(fs.existsSync(ffManifestPath), 'Missing manifest.firefox.json');
+    const ffManifest = JSON.parse(fs.readFileSync(ffManifestPath, 'utf8'));
+
+    assert.strictEqual(ffManifest.manifest_version, 3);
+    assert.strictEqual(ffManifest.version, chromeManifest.version);
+    assert.strictEqual(ffManifest.browser_specific_settings?.gecko?.id, 'chesscom-local-review@c1yq.github.io');
+    assert.strictEqual(ffManifest.browser_specific_settings?.gecko?.strict_min_version, '128.0');
+    assert.ok(Array.isArray(ffManifest.permissions) && !ffManifest.permissions.includes('offscreen'));
+    assert.deepStrictEqual(ffManifest.background?.scripts, [
+      'src/review/js/chess.js',
+      'src/review/js/engine-worker.js',
+      'src/review/js/engine-pool.js',
+      'src/offscreen/offscreen.js',
+      'src/background/service-worker.js'
+    ]);
+    assert.ok(ffManifest.content_security_policy?.extension_pages?.includes("'wasm-unsafe-eval'"));
+    for (const rel of [
+      ...(ffManifest.background?.scripts || []),
+      ...Object.values(ffManifest.icons || {})
+    ]) {
+      assert.ok(fs.existsSync(path.join(ROOT, rel)), `Missing Firefox manifest asset: ${rel}`);
+    }
+
+    // Xray compartment serialization in page-bridge.js + JSON parsing in content.js
+    const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src/content/page-bridge.js'), 'utf8');
+    const contentSrc = fs.readFileSync(path.join(ROOT, 'src/content/content.js'), 'utf8');
+    assert.ok(bridgeSrc.includes('JSON.stringify(detail)'), 'Expected JSON serialization in page-bridge.js for Firefox Xray safety');
+    assert.ok(contentSrc.includes("typeof detail === 'string'") && contentSrc.includes('JSON.parse(detail)'), 'Expected string detail JSON parsing in content.js');
+
+    // Event-page local spectator Stockfish bridge without chrome.offscreen
+    const offscreenSrc = fs.readFileSync(path.join(ROOT, 'src/offscreen/offscreen.js'), 'utf8');
+    const swSrc = fs.readFileSync(path.join(ROOT, 'src/background/service-worker.js'), 'utf8');
+    assert.ok(offscreenSrc.includes('__CLGR_LOCAL_SPECTATOR_ENGINE__'), 'Expected global local spectator bridge in offscreen.js');
+    assert.ok(
+      swSrc.includes('getLocalSpectatorEngine') && swSrc.includes('forwardSpectatorEvalToTab'),
+      'Expected Firefox event-page spectator routing in service-worker.js'
+    );
+
+    // One-click Firefox MV3 host permissions prompt in popup
+    const popupHtml = fs.readFileSync(path.join(ROOT, 'src/popup/popup.html'), 'utf8');
+    const popupJs = fs.readFileSync(path.join(ROOT, 'src/popup/popup.js'), 'utf8');
+    assert.ok(popupHtml.includes('id="permission-card"') && popupHtml.includes('id="btn-grant-permissions"'));
+    assert.ok(popupJs.includes('chrome.permissions.request') && popupJs.includes('checkHostPermissions'));
+
+    // Build output validation (dist/firefox/manifest.json + .xpi + .zip archive entry integrity)
+    const buildScript = path.join(ROOT, 'scripts/build-packages.js');
+    assert.ok(fs.existsSync(buildScript), 'Missing scripts/build-packages.js');
+    assert.ok(fs.existsSync(path.join(ROOT, 'dist/firefox/manifest.json')), 'Missing dist/firefox/manifest.json (run node scripts/build-packages.js)');
+    const xpiName = `chesscom-local-review-v${chromeManifest.version}-firefox.xpi`;
+    const zipName = `chesscom-local-review-v${chromeManifest.version}.zip`;
+    assert.ok(fs.existsSync(path.join(ROOT, xpiName)), `Missing ${xpiName}`);
+    assert.ok(fs.existsSync(path.join(ROOT, zipName)), `Missing ${zipName}`);
+
+    if (process.platform === 'win32') {
+      const { execFileSync } = require('child_process');
+      for (const arcPath of [path.join(ROOT, xpiName), path.join(ROOT, zipName)]) {
+        const psCheck = `
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$z = [System.IO.Compression.ZipFile]::OpenRead('${arcPath.replace(/'/g, "''")}')
+try {
+  $names = $z.Entries | ForEach-Object { $_.FullName }
+  Write-Output ($names -join "\`n")
+} finally {
+  $z.Dispose()
+}
+`;
+        const entryLines = execFileSync('powershell.exe', ['-NoProfile', '-Command', psCheck], { encoding: 'utf8' })
+          .trim()
+          .split(/\r?\n/);
+        assert.ok(entryLines.includes('manifest.json'), `${path.basename(arcPath)} must contain root manifest.json, got: ${entryLines.slice(0, 5)}`);
+        assert.ok(entryLines.includes('src/background/service-worker.js'), `${path.basename(arcPath)} missing src/background/service-worker.js`);
+        assert.ok(entryLines.every((n) => !n.includes('\\')), `${path.basename(arcPath)} must not contain backslashes`);
+      }
+    }
   });
 
   if (failed > 0) {
