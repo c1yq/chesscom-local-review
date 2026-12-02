@@ -161,9 +161,16 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 4px 2px;
+  padding: 4px 6px;
+  margin: 0 -4px;
+  border-radius: 6px;
   cursor: pointer;
   user-select: none;
+  transition: background-color 0.12s ease;
+}
+
+.toggle-row:hover {
+  background: rgba(255, 255, 255, 0.04);
 }
 
 .toggle-copy {
@@ -292,8 +299,13 @@ body {
   cursor: pointer;
 }
 
-.qs-select:hover {
+.qs-select:hover:not(:disabled) {
   border-color: rgba(255, 255, 255, 0.24);
+}
+
+.qs-select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .qs-toggle-row {

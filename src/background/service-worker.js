@@ -1,8 +1,8 @@
 /**
- * Background Service Worker for Chess.com Local Game Review (v2.1.0).
+ * Background Service Worker for Chess.com Local Game Review (v2.4.0).
  * - Enforces fail-closed post-game and spectator anti-cheat gates.
  * - Persists spectator tab tracking across MV3 service-worker suspend cycles.
- * - Routes verified spectator FEN evaluations to the Offscreen Stockfish 19 + GPU worker.
+ * - Routes verified spectator FEN evaluations to the Offscreen Stockfish 19 Lite worker.
  * - Opens Local Game Review & Free Unlimited Puzzles strictly in a new tab inside the same window.
  */
 
@@ -86,9 +86,10 @@ function validateReviewPayload(payload) {
  * Fail-closed spectator URL check: only allows verified Chess.com spectator/broadcast routes
  * while strictly blocking player-only, puzzles, computer, coach, lessons, and analysis routes.
  * @param {string|undefined} url
+ * @param {{ isWatchTabActive?: boolean }} [options]
  * @returns {boolean} true if blocked
  */
-function isBlockedSpectatorTabUrl(url) {
+function isBlockedSpectatorTabUrl(url, options = {}) {
   if (typeof url !== 'string' || !/^https:\/\/([^/]+\.)?chess\.com\//i.test(url)) {
     return true;
   }
@@ -101,9 +102,13 @@ function isBlockedSpectatorTabUrl(url) {
     if (/^\/play\/(computer|coach)(\/|$)/i.test(p)) {
       return true;
     }
+    const isWatchOnlineRoute =
+      options.isWatchTabActive === true && /^\/play\/online(\/|$)/i.test(p);
     const isAllowedRoute =
-      /^\/(watch|tv|events|play\/online\/watch)(\/|$)/i.test(p) ||
-      /^\/(game\/(live|daily)|live\/game|daily\/game)\/[^/]+/i.test(p);
+      /^\/(watch|tv|events|live|play\/online\/watch|tournament|tournaments|play\/arena)(\/|$)/i.test(p) ||
+      /^\/(game\/(live|daily)|live\/game|daily\/game)\/[^/]+/i.test(p) ||
+      /^\/game\/\d+(\/|$)/i.test(p) ||
+      isWatchOnlineRoute;
     return !isAllowedRoute;
   } catch {
     return true;
@@ -141,7 +146,7 @@ function computeOrphanedGameStorageKeys(allStorage, recentGames = [], latestGame
 
 /**
  * Persists a validated finished game payload and theme into chrome.storage.local,
- * automatically pruning stale `game_<id>` entries beyond the 15-game recent buffer.
+ * automatically pruning stale `game_<id>` entries beyond the 30-game recent buffer.
  * @param {object} payload
  * @returns {Promise<string>} gameId
  */
@@ -163,7 +168,7 @@ async function saveFinishedGamePayload(payload) {
         (g.sourceUrl && payload.sourceUrl && g.sourceUrl === payload.sourceUrl && g.pgn === payload.pgn)
       )
   );
-  const recentGames = [entry, ...deduped].slice(0, 15);
+  const recentGames = [entry, ...deduped].slice(0, 30);
 
   const updates = {
     latestGame: entry,
@@ -280,7 +285,7 @@ async function getTrackedSpectatorTabId() {
   return activeSpectatorTabId;
 }
 
-async function waitForOffscreenReady(maxAttempts = 12, pingFn = null) {
+async function waitForOffscreenReady(maxAttempts = 25, pingFn = null) {
   const doPing =
     pingFn ||
     (async () => {
@@ -294,7 +299,7 @@ async function waitForOffscreenReady(maxAttempts = 12, pingFn = null) {
       const pong = await doPing();
       if (pong && pong.ready) return true;
     } catch {}
-    await new Promise((r) => setTimeout(r, 40));
+    await new Promise((r) => setTimeout(r, 50));
   }
   return false;
 }
@@ -322,13 +327,19 @@ async function ensureOffscreenDocument() {
         contextTypes: ['OFFSCREEN_DOCUMENT'],
         documentUrls: [chrome.runtime.getURL(OFFSCREEN_DOC_PATH)]
       });
-      if (contexts && contexts.length > 0) return true;
+      if (contexts && contexts.length > 0) {
+        const alive = await waitForOffscreenReady(5);
+        if (alive) return true;
+        try {
+          await chrome.offscreen.closeDocument();
+        } catch {}
+      }
     }
   } catch {}
 
   if (offscreenCreatingPromise) {
     await offscreenCreatingPromise;
-    return waitForOffscreenReady(8);
+    return waitForOffscreenReady(15);
   }
 
   offscreenCreatingPromise = chrome.offscreen
@@ -343,7 +354,7 @@ async function ensureOffscreenDocument() {
     });
 
   await offscreenCreatingPromise;
-  return waitForOffscreenReady(12);
+  return waitForOffscreenReady(25);
 }
 
 async function stopOffscreenEval() {
@@ -362,7 +373,7 @@ async function ensureChessComTabScripts(tabId) {
   try {
     await chrome.scripting.insertCSS({
       target: { tabId },
-      files: ['src/content/content.css']
+      files: ['src/content/content.css', 'src/content/player-stats.css']
     });
   } catch {}
   try {
@@ -375,7 +386,7 @@ async function ensureChessComTabScripts(tabId) {
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
-      files: ['src/review/js/chess.js', 'src/content/content.js'],
+      files: ['src/review/js/chess.js', 'src/content/content.js', 'src/content/player-stats.js'],
       world: 'ISOLATED'
     });
   } catch {}
@@ -401,10 +412,23 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
     try {
       const stored = await chrome.storage.local.get(['reviewSettings']);
       const prev = stored.reviewSettings || {};
+      const validEvalMoves = new Set([8, 12, 14, 18]);
+      const parsedEb = parseInt(prev.evalBarDepth, 10);
+      const isInfEb =
+        prev.evalBarDepth === 'infinite' || prev.evalBarDepth === 'unlimited' || prev.evalBarDepth === 0;
       const nextSettings = {
         ...prev,
         openMode: 'tab',
+        depthUnit: 'moves',
+        depth:
+          prev.depthUnit === 'moves'
+            ? Math.max(4, Math.min(20, parseInt(prev.depth, 10) || 8))
+            : Math.max(6, Math.min(18, Math.round((parseInt(prev.depth, 10) || 16) / 2))),
+        evalBarDepth: isInfEb
+          ? 'infinite'
+          : (prev.depthUnit === 'moves' && validEvalMoves.has(parsedEb) ? parsedEb : 18),
         spectatorEvalBar: prev.spectatorEvalBar !== false,
+        playerStatsEnabled: prev.playerStatsEnabled !== false,
         puzzlesEnabled: prev.puzzlesEnabled !== false
       };
       if (nextSettings.userExplicitAutoOpen !== true) {
@@ -442,7 +466,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
             message.isVerifiedSpectator !== true ||
             typeof message.fen !== 'string' ||
             !message.fen.trim() ||
-            isBlockedSpectatorTabUrl(tabUrl)
+            isBlockedSpectatorTabUrl(tabUrl, { isWatchTabActive: message.isWatchTabActive === true })
           ) {
             sendResponse({ ok: false, blocked: true });
             return;
@@ -468,8 +492,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
             tabId,
             fen: message.fen,
             requestId: message.requestId || 0,
-            depth: requestedDepth,
-            useGpu: s.useGpu !== false
+            depth: requestedDepth
           }).catch(() => {});
 
           sendResponse({ ok: true });
@@ -497,10 +520,10 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
           mate: message.mate,
           wdl: message.wdl,
           depth: message.depth,
+          plyDepth: message.plyDepth,
           targetDepth: message.targetDepth,
           bestMoveUci: message.bestMoveUci || null,
           bestMoveSan: message.bestMoveSan,
-          gpuActive: message.gpuActive,
           done: message.done
         }).catch(() => {});
       }

@@ -1,34 +1,30 @@
 /**
- * MV3 Offscreen Document — Hybrid Stockfish 19 Lite NNUE + WebGPU Spectator Evaluator.
- * Streams instant GPU neural WDL previews followed by progressive Stockfish CPU depths
- * (supporting fixed depths 12..30 AND Unlimited `∞` continuous depth).
+ * MV3 Offscreen Document — Local Stockfish 19 Lite NNUE Spectator Evaluator.
+ * Streams progressive Stockfish CPU depths (fixed depths 12..26 and Unlimited `∞`)
+ * with immediate search cancellation when the spectated position changes.
  */
 (function () {
-  const { StockfishUciWorker, checkTerminalPosition, isUnlimitedDepthOption, UNLIMITED_DEPTH_CAP } =
-    window.EnginePoolModule;
+  const {
+    StockfishUciWorker,
+    checkTerminalPosition,
+    isUnlimitedDepthOption,
+    movesToPlies,
+    UNLIMITED_DEPTH_CAP
+  } = window.EnginePoolModule;
   const LocalFallbackEngine = window.LocalFallbackEngine;
-  const GpuChessEngine = window.GpuEngineModule?.GpuChessEngine || null;
 
   const STOCKFISH_PATH =
     typeof chrome !== 'undefined' && chrome.runtime?.getURL
       ? chrome.runtime.getURL('src/review/lib/stockfish-19-lite-single.js')
       : '../review/lib/stockfish-19-lite-single.js';
-  const GPU_WEIGHTS_PATH =
-    typeof chrome !== 'undefined' && chrome.runtime?.getURL
-      ? chrome.runtime.getURL('src/review/lib/gpu-nnue-weights.json')
-      : '../review/lib/gpu-nnue-weights.json';
 
   const MAX_CACHE_ENTRIES = 200;
   const evalCache = new Map();
 
   let worker = null;
-  let gpuEngine = GpuChessEngine ? new GpuChessEngine({ weightsPath: GPU_WEIGHTS_PATH, enabled: true }) : null;
+  let initPromise = null;
   let useFallback = false;
   let activeSeq = 0;
-
-  if (gpuEngine) {
-    gpuEngine.init().catch(() => {});
-  }
 
   function cacheGet(fen) {
     if (!evalCache.has(fen)) return null;
@@ -47,26 +43,22 @@
     }
   }
 
-  async function ensureEngines(enableGpu = true) {
-    let gpuPromise = Promise.resolve(false);
-    if (gpuEngine) {
-      gpuEngine.setEnabled(enableGpu);
-      if (enableGpu) {
-        gpuPromise = gpuEngine.init().catch(() => false);
-      }
+  async function ensureEngine() {
+    if (worker || useFallback) return;
+    if (!initPromise) {
+      initPromise = (async () => {
+        try {
+          const w = new StockfishUciWorker(STOCKFISH_PATH);
+          await w.init();
+          worker = w;
+        } catch {
+          useFallback = true;
+        } finally {
+          initPromise = null;
+        }
+      })();
     }
-    if (worker || useFallback) {
-      await gpuPromise;
-      return;
-    }
-    try {
-      const w = new StockfishUciWorker(STOCKFISH_PATH);
-      await Promise.all([w.init(), gpuPromise]);
-      worker = w;
-    } catch {
-      useFallback = true;
-      await gpuPromise;
-    }
+    await initPromise;
   }
 
   function emitResult(payload) {
@@ -81,11 +73,14 @@
   async function handleEvalFen(msg) {
     const { fen, tabId, requestId } = msg;
     const unlimited = isUnlimitedDepthOption(msg.depth);
-    const targetDepth = unlimited ? UNLIMITED_DEPTH_CAP : (parseInt(msg.depth, 10) || 18);
-    const useGpu = msg.useGpu !== false;
+    const targetMoves = unlimited ? 40 : Math.max(1, Math.min(40, parseInt(msg.depth, 10) || 18));
+    const targetPlies = unlimited ? UNLIMITED_DEPTH_CAP : movesToPlies(targetMoves);
     if (!fen || typeof tabId !== 'number') return;
 
     const seq = ++activeSeq;
+    if (worker && worker.busy) {
+      worker.stop();
+    }
 
     const terminal = checkTerminalPosition(fen);
     if (terminal) {
@@ -97,10 +92,10 @@
         mate: terminal.mate,
         wdl: terminal.wdl,
         depth: 0,
-        targetDepth: unlimited ? 'infinite' : targetDepth,
+        plyDepth: 0,
+        targetDepth: unlimited ? 'infinite' : targetMoves,
         bestMoveUci: null,
         bestMoveSan: null,
-        gpuActive: Boolean(useGpu && gpuEngine?.gpuHardwareActive),
         done: true
       });
       return;
@@ -108,7 +103,7 @@
 
     const cached = cacheGet(fen);
     if (cached) {
-      const satisfiesTarget = !unlimited && cached.depth >= targetDepth;
+      const satisfiesTarget = !unlimited && cached.depth >= targetMoves;
       emitResult({
         tabId,
         requestId,
@@ -117,44 +112,17 @@
         mate: cached.mate,
         wdl: cached.wdl,
         depth: cached.depth,
-        targetDepth: unlimited ? 'infinite' : targetDepth,
+        plyDepth: cached.plyDepth || cached.depth * 2,
+        targetDepth: unlimited ? 'infinite' : targetMoves,
         bestMoveUci: cached.bestMoveUci || null,
         bestMoveSan: cached.bestMoveSan,
-        gpuActive: Boolean(useGpu && gpuEngine?.gpuHardwareActive),
         done: satisfiesTarget
       });
       if (satisfiesTarget) return;
     }
 
-    await ensureEngines(useGpu);
+    await ensureEngine();
     if (seq !== activeSeq) return;
-
-    // Instant <5ms GPU neural WDL + 2-ply subtree best-move fill while Stockfish CPU spins up on uncached FENs
-    if (!cached && useGpu && gpuEngine) {
-      Promise.all([
-        gpuEngine.evaluateSingle(fen).catch(() => null),
-        gpuEngine.gpuHardwareActive && typeof gpuEngine.evaluateSubtrees === 'function'
-          ? gpuEngine.evaluateSubtrees([fen], { maxRepliesPerMove: 24 }).catch(() => null)
-          : Promise.resolve(null)
-      ]).then(([gRes]) => {
-        const sub = gpuEngine.subtreeCache?.get(fen) || null;
-        if ((!gRes && !sub) || seq !== activeSeq) return;
-        emitResult({
-          tabId,
-          requestId,
-          fen,
-          cp: gRes?.cpApprox ?? 0,
-          mate: null,
-          wdl: gRes?.wdl ?? null,
-          depth: 0,
-          targetDepth: unlimited ? 'infinite' : targetDepth,
-          bestMoveUci: sub?.bestMoveUci || null,
-          bestMoveSan: null,
-          gpuActive: Boolean(gpuEngine?.gpuHardwareActive),
-          done: false
-        });
-      }).catch(() => {});
-    }
 
     if (useFallback) {
       const fb = LocalFallbackEngine.analyzePosition(fen, { depth: 4, multiPv: 1, maxTimeMs: 350 });
@@ -166,19 +134,20 @@
         cp: fb.cp,
         mate: fb.mate,
         wdl: null,
-        depth: fb.depth,
-        targetDepth: unlimited ? 'infinite' : targetDepth,
+        depth: Math.max(1, Math.floor(fb.depth / 2)),
+        plyDepth: fb.depth,
+        targetDepth: unlimited ? 'infinite' : targetMoves,
         bestMoveUci: fb.bestMoveUci || null,
         bestMoveSan: fb.bestMoveSan,
-        gpuActive: false,
         done: true
       });
       return;
     }
 
-    const maxTimeMs = unlimited ? 300000 : Math.max(4500, targetDepth * 650);
+    const maxTimeMs = unlimited ? 300000 : Math.max(12000, targetPlies * 1200);
     const res = await worker.analyze(fen, {
-      depth: unlimited ? 'infinite' : targetDepth,
+      depth: unlimited ? 'infinite' : targetMoves,
+      depthUnit: 'moves',
       unlimited,
       multiPv: 1,
       maxTimeMs,
@@ -192,20 +161,20 @@
           cp: partial.cp,
           mate: partial.mate,
           wdl: partial.wdl,
-          depth: partial.depth,
-          targetDepth: unlimited ? 'infinite' : targetDepth,
+          depth: partial.moveDepth,
+          plyDepth: partial.plyDepth,
+          targetDepth: unlimited ? 'infinite' : targetMoves,
           bestMoveUci: partial.bestMoveUci || null,
           bestMoveSan: partial.bestMoveSan,
-          gpuActive: Boolean(useGpu && gpuEngine?.gpuHardwareActive),
           done: false
         });
       }
     });
 
     if (!res || seq !== activeSeq) return;
-    if (res.depth >= 12) {
+    if ((res.plyDepth || 0) >= 12) {
       const prev = cacheGet(fen);
-      if (!prev || res.depth >= prev.depth) {
+      if (!prev || (res.plyDepth || 0) >= (prev.plyDepth || 0)) {
         cacheSet(fen, res);
       }
     }
@@ -216,11 +185,11 @@
       cp: res.cp,
       mate: res.mate,
       wdl: res.wdl,
-      depth: res.depth,
-      targetDepth: unlimited ? 'infinite' : targetDepth,
+      depth: res.moveDepth,
+      plyDepth: res.plyDepth,
+      targetDepth: unlimited ? 'infinite' : targetMoves,
       bestMoveUci: res.bestMoveUci || null,
       bestMoveSan: res.bestMoveSan,
-      gpuActive: Boolean(useGpu && gpuEngine?.gpuHardwareActive),
       done: true
     });
   }

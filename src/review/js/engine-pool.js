@@ -1,8 +1,6 @@
 /**
- * Hybrid CPU + WebGPU Engine Pool (`Stockfish 19 Lite NNUE WASM` + `GpuChessEngine`).
+ * Multi-Worker Stockfish 19 Lite NNUE WASM Engine Pool.
  * - Spawns parallel local Stockfish 19 Lite WASM Web Workers across CPU threads.
- * - Pairs CPU alpha-beta search with WebGPU WGSL neural WDL & complexity evaluation (`GpuChessEngine`)
- *   for instant batch pre-scans, adaptive depth allocation, and calibrated WDL blending.
  * - Supports exact same-root `searchmoves` evaluation (`analyzeRootMovesBatch`) and Unlimited (`∞`) live depth.
  *
  * All returned scores (`cp`, `mate`, `wdl`) are normalized to White's perspective:
@@ -13,22 +11,44 @@
   if (typeof module === 'object' && module.exports) {
     const ChessCore = require('./chess.js');
     const LocalFallbackEngine = require('./engine-worker.js');
-    let GpuMod = null;
-    try {
-      GpuMod = require('./gpu-engine.js');
-    } catch {}
-    module.exports = factory(ChessCore, LocalFallbackEngine, GpuMod);
+    module.exports = factory(ChessCore, LocalFallbackEngine);
   } else {
-    root.EnginePoolModule = factory(root.ChessCore, root.LocalFallbackEngine, root.GpuEngineModule || null);
+    root.EnginePoolModule = factory(root.ChessCore, root.LocalFallbackEngine);
   }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (ChessCore, LocalFallbackEngine, GpuEngineModule) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (ChessCore, LocalFallbackEngine) {
   const { ChessGame } = ChessCore;
 
-  const UNLIMITED_DEPTH_CAP = 60;
+  const FULL_MOVE_DEPTH_MULTIPLIER = 2;
+  const UNLIMITED_DEPTH_CAP = 80; // 40 full moves (80 plies)
   const UNLIMITED_MAX_TIME_MS = 300000; // 5 min per single static position, cancelled immediately on move change
 
+  const PLAY_ENGINE_PRESETS = Object.freeze({
+    casual: { label: 'Casual (~1000)', skillLevel: 2, depth: 4, maxTimeMs: 350 },
+    club: { label: 'Club (~1500)', skillLevel: 8, depth: 8, maxTimeMs: 650 },
+    advanced: { label: 'Advanced (~2000)', skillLevel: 14, depth: 12, maxTimeMs: 950 },
+    max: { label: 'Max (SF19)', skillLevel: 20, depth: 16, maxTimeMs: 1400 }
+  });
+
+  function movesToPlies(moves) {
+    return Math.max(
+      2,
+      Math.min(UNLIMITED_DEPTH_CAP, Math.round((Number(moves) || 1) * FULL_MOVE_DEPTH_MULTIPLIER))
+    );
+  }
+
+  function pliesToMoves(plies) {
+    const p = Number(plies) || 0;
+    return p <= 0 ? 0 : Math.floor(p / FULL_MOVE_DEPTH_MULTIPLIER);
+  }
+
   function isUnlimitedDepthOption(depthVal) {
-    return depthVal === 'infinite' || depthVal === 'unlimited' || depthVal === 0 || depthVal === '0' || depthVal >= 60;
+    return (
+      depthVal === 'infinite' ||
+      depthVal === 'unlimited' ||
+      depthVal === 0 ||
+      depthVal === '0' ||
+      depthVal >= UNLIMITED_DEPTH_CAP
+    );
   }
 
   /**
@@ -99,6 +119,8 @@
       return {
         engine: 'terminal',
         depth: 0,
+        plyDepth: 0,
+        moveDepth: 0,
         cp: 0,
         mate: null,
         wdl: [0, 1000, 0],
@@ -112,6 +134,8 @@
     return {
       engine: 'terminal',
       depth: 0,
+      plyDepth: 0,
+      moveDepth: 0,
       cp: whiteWins ? 10000 : -10000,
       mate: whiteWins ? 0 : -0,
       wdl: whiteWins ? [1000, 0, 0] : [0, 0, 1000],
@@ -129,9 +153,12 @@
       this.busy = false;
       this.currentJob = null;
       this.configuredMultiPv = 0;
+      this.configuredSkillLevel = 20;
       this.engineName = 'Stockfish 19 Lite';
-      this._ignoringUntilBestmove = 0;
+      this._outstandingGoCount = 0;
+      this._idleResolvers = [];
       this._waitReadyResolvers = [];
+      this._analyzeSeq = 0;
     }
 
     async init() {
@@ -181,8 +208,10 @@
       });
     }
 
-    _syncReady() {
-      if (!this.worker || !this.ready) return Promise.resolve();
+    _waitForIdle(timeoutMs = 1500) {
+      if (!this.worker || !this.ready || this._outstandingGoCount === 0) {
+        return Promise.resolve();
+      }
       return new Promise((resolve) => {
         let done = false;
         const finish = () => {
@@ -191,20 +220,26 @@
           clearTimeout(timer);
           resolve();
         };
-        const timer = setTimeout(finish, 1200);
-        this._waitReadyResolvers.push(finish);
-        try {
-          this.worker.postMessage('isready');
-        } catch {
+        const timer = setTimeout(() => {
+          this._outstandingGoCount = 0;
           finish();
-        }
+        }, timeoutMs);
+        this._idleResolvers.push(finish);
       });
     }
 
     _handleLine(line) {
-      if (this._ignoringUntilBestmove > 0) {
-        if (line.startsWith('bestmove ')) {
-          this._ignoringUntilBestmove = Math.max(0, this._ignoringUntilBestmove - 1);
+      if (line.startsWith('bestmove ')) {
+        this._outstandingGoCount = Math.max(0, this._outstandingGoCount - 1);
+        const activeJob = this.currentJob;
+        if (activeJob) {
+          const parts = line.trim().split(/\s+/);
+          const bm = parts[1] && parts[1] !== '(none)' ? parts[1] : null;
+          this._finishJob(bm);
+        }
+        if (this._outstandingGoCount === 0 && this._idleResolvers.length > 0) {
+          const idleFns = this._idleResolvers.splice(0);
+          for (const fn of idleFns) fn();
         }
         return;
       }
@@ -222,7 +257,7 @@
           parsed.rawWdl
         );
         job.maxDepth = Math.max(job.maxDepth, parsed.depth);
-        const sanLine = job.game.uciLineToSan(parsed.pvUci.slice(0, 10));
+        const sanLine = job.game.uciLineToSan(parsed.pvUci.slice(0, 12));
         job.pvMap.set(parsed.multipv, {
           multipv: parsed.multipv,
           depth: parsed.depth,
@@ -235,22 +270,19 @@
           bestMoveSan: sanLine[0] || parsed.pvUci[0] || null
         });
 
-        if (job.onProgress && parsed.depth >= 4) {
+        if (job.onProgress && parsed.depth >= 1) {
           const now = Date.now();
           const expectedPv = Math.min(job.multiPv, Math.max(1, job.pvMap.size));
           const shouldEmit =
-            (parsed.multipv === expectedPv && parsed.depth > job.lastEmittedDepth && now - job.lastEmitAt >= 50) ||
-            (parsed.multipv === 1 && parsed.depth >= job.lastEmittedDepth + 1 && now - job.lastEmitAt >= 90);
+            (job.lastEmittedDepth === 0 && parsed.multipv === 1) ||
+            (parsed.multipv === expectedPv && parsed.depth > job.lastEmittedDepth && now - job.lastEmitAt >= 45) ||
+            (parsed.multipv === 1 && parsed.depth >= job.lastEmittedDepth + 1 && now - job.lastEmitAt >= 80);
           if (shouldEmit) {
             job.lastEmitAt = now;
             job.lastEmittedDepth = parsed.depth;
             job.onProgress(this._buildResult(job));
           }
         }
-      } else if (line.startsWith('bestmove ')) {
-        const parts = line.trim().split(/\s+/);
-        const bm = parts[1] && parts[1] !== '(none)' ? parts[1] : null;
-        this._finishJob(bm);
       }
     }
 
@@ -258,9 +290,14 @@
       const pvLines = Array.from(job.pvMap.values())
         .sort((a, b) => a.multipv - b.multipv);
       const top = pvLines[0] || null;
+      const plyDepth = job.maxDepth || job.targetDepth;
+      const moveDepth = pliesToMoves(plyDepth);
       return {
         engine: 'stockfish-19-wasm',
-        depth: job.maxDepth || job.targetDepth,
+        depth: job.depthUnit === 'moves' ? moveDepth : plyDepth,
+        plyDepth,
+        moveDepth,
+        depthUnit: job.depthUnit || 'plies',
         unlimited: job.unlimited,
         cp: top ? top.cp : 0,
         mate: top ? top.mate : null,
@@ -288,32 +325,44 @@
     }
 
     async analyze(fen, options = {}) {
+      const mySeq = ++this._analyzeSeq;
       const terminal = checkTerminalPosition(fen);
       if (terminal) return terminal;
 
       await this.init();
+      if (mySeq !== this._analyzeSeq || (options.isCancelled && options.isCancelled())) {
+        return null;
+      }
+
+      const depthUnit = options.depthUnit === 'moves' ? 'moves' : 'plies';
       const unlimited = isUnlimitedDepthOption(options.depth) || options.unlimited === true;
-      const targetDepth = unlimited ? UNLIMITED_DEPTH_CAP : (parseInt(options.depth, 10) || 16);
+      const targetPlies = unlimited
+        ? UNLIMITED_DEPTH_CAP
+        : depthUnit === 'moves'
+          ? movesToPlies(parseInt(options.depth, 10) || 18)
+          : (parseInt(options.depth, 10) || 16);
       const searchMoves = Array.isArray(options.searchMoves) && options.searchMoves.length > 0
         ? options.searchMoves
         : null;
       const multiPv = searchMoves ? 1 : (options.multiPv || 3);
       const maxTimeMs = unlimited
         ? (options.maxTimeMs && options.maxTimeMs > 15000 ? options.maxTimeMs : UNLIMITED_MAX_TIME_MS)
-        : (options.maxTimeMs || 6500);
+        : (options.maxTimeMs || Math.max(6500, targetPlies * 450));
 
       if (this.busy && this.currentJob) {
         const prevJob = this.currentJob;
         clearTimeout(prevJob.timer);
         this.currentJob = null;
         this.busy = false;
-        this._ignoringUntilBestmove++;
         this.worker.postMessage('stop');
         prevJob.resolve(this._buildResult(prevJob));
-        await this._syncReady();
       }
 
-      if (options.isCancelled && options.isCancelled()) {
+      if (this._outstandingGoCount > 0) {
+        await this._waitForIdle(1500);
+      }
+
+      if (mySeq !== this._analyzeSeq || (options.isCancelled && options.isCancelled())) {
         return null;
       }
 
@@ -325,7 +374,8 @@
           fen,
           game,
           sideToMove: game.turn,
-          targetDepth,
+          depthUnit,
+          targetDepth: targetPlies,
           unlimited,
           multiPv,
           maxDepth: 0,
@@ -338,14 +388,22 @@
         };
         this.currentJob = job;
 
+        const desiredSkill = Number.isFinite(Number(options.skillLevel))
+          ? Math.max(0, Math.min(20, Math.round(Number(options.skillLevel))))
+          : 20;
+        if (this.configuredSkillLevel !== desiredSkill) {
+          this.configuredSkillLevel = desiredSkill;
+          this.worker.postMessage(`setoption name Skill Level value ${desiredSkill}`);
+        }
         if (this.configuredMultiPv !== multiPv) {
           this.configuredMultiPv = multiPv;
           this.worker.postMessage(`setoption name MultiPV value ${multiPv}`);
         }
         this.worker.postMessage(`position fen ${fen}`);
         const goCmd = searchMoves
-          ? `go depth ${targetDepth} searchmoves ${searchMoves.join(' ')}`
-          : `go depth ${targetDepth}`;
+          ? `go depth ${targetPlies} searchmoves ${searchMoves.join(' ')}`
+          : `go depth ${targetPlies}`;
+        this._outstandingGoCount++;
         this.worker.postMessage(goCmd);
 
         job.timer = setTimeout(() => {
@@ -362,25 +420,26 @@
     }
 
     stop() {
+      this._analyzeSeq++;
       if (this.worker && this.busy && this.currentJob) {
         const prevJob = this.currentJob;
         clearTimeout(prevJob.timer);
         this.currentJob = null;
         this.busy = false;
-        this._ignoringUntilBestmove++;
         this.worker.postMessage('stop');
         prevJob.resolve(this._buildResult(prevJob));
       }
     }
 
     terminate() {
+      this._analyzeSeq++;
       if (this.currentJob) {
         clearTimeout(this.currentJob.timer);
         this.currentJob.resolve(this._buildResult(this.currentJob));
         this.currentJob = null;
       }
-      const resolvers = this._waitReadyResolvers.splice(0);
-      for (const fn of resolvers) fn();
+      for (const fn of this._waitReadyResolvers.splice(0)) fn();
+      for (const fn of this._idleResolvers.splice(0)) fn();
       if (this.worker) {
         try { this.worker.postMessage('quit'); } catch {}
         this.worker.terminate();
@@ -388,7 +447,7 @@
       }
       this.ready = false;
       this.busy = false;
-      this._ignoringUntilBestmove = 0;
+      this._outstandingGoCount = 0;
     }
   }
 
@@ -399,13 +458,9 @@
     return 4;
   }
 
-  function getRecommendedWorkerCount(useGpu = true) {
+  function getRecommendedWorkerCount() {
     const hw = getHardwareThreads();
     if (hw <= 2) return hw;
-    if (useGpu) {
-      // Scale parallel Stockfish WASM workers up to 65% of logical cores (cap 8) alongside hardware GPU subtree pre-search
-      return Math.max(2, Math.min(8, Math.round(hw * 0.65)));
-    }
     return Math.max(2, Math.min(8, Math.ceil(hw * 0.75)));
   }
 
@@ -413,18 +468,11 @@
     constructor(options = {}) {
       this.stockfishPath = options.stockfishPath || 'lib/stockfish-19-lite-single.js';
       this.fallbackWorkerPath = options.fallbackWorkerPath || 'js/engine-worker.js';
-      this.useGpu = options.useGpu !== false;
       this.autoWorkersMode = options.workers === 'auto' || !options.workers;
-      this.gpuEngine = GpuEngineModule?.GpuChessEngine
-        ? new GpuEngineModule.GpuChessEngine({
-            weightsPath: options.gpuWeightsPath || 'lib/gpu-nnue-weights.json',
-            enabled: this.useGpu
-          })
-        : null;
       this.maxAllowedWorkers = Math.max(16, getHardwareThreads());
       const requested = this.autoWorkersMode
-        ? getRecommendedWorkerCount(this.useGpu)
-        : parseInt(options.workers, 10) || getRecommendedWorkerCount(this.useGpu);
+        ? getRecommendedWorkerCount()
+        : parseInt(options.workers, 10) || getRecommendedWorkerCount();
       this.poolSize = Math.min(Math.max(requested, 1), this.maxAllowedWorkers);
       this.workers = [];
       this.liveWorker = null;
@@ -434,50 +482,13 @@
       this.cache = new Map();
     }
 
-    setUseGpu(flag) {
-      this.useGpu = flag !== false;
-      if (this.gpuEngine) {
-        this.gpuEngine.setEnabled(this.useGpu);
-      }
-      if (this.autoWorkersMode) {
-        this.setPoolSize('auto');
-      }
-      this._refreshEngineLabel();
-    }
-
     _refreshEngineLabel() {
-      if (this.useFallback) {
-        this.engineLabel = 'Local JS Engine';
-      } else if (this.useGpu && this.gpuEngine?.webgpuActive) {
-        this.engineLabel = 'Stockfish 19 + WebGPU';
-      } else if (this.useGpu && this.gpuEngine?.webgl2Active) {
-        this.engineLabel = 'Stockfish 19 + WebGL2 GPU';
-      } else if (this.useGpu && this.gpuEngine?.weights) {
-        this.engineLabel = 'Stockfish 19 + Neural';
-      } else {
-        this.engineLabel = 'Stockfish 19 Lite';
-      }
+      this.engineLabel = this.useFallback ? 'Local JS Engine' : 'Stockfish 19 Lite';
     }
 
     getHardwareSummary() {
-      const hwActive = Boolean(this.gpuEngine?.gpuHardwareActive);
-      const gpuStatus = !this.useGpu
-        ? 'Off'
-        : hwActive
-          ? this.gpuEngine.adapterName
-          : this.gpuEngine?.weights
-            ? 'CPU Neural Fallback'
-            : 'CPU Only';
       return {
         threads: this.poolSize,
-        useGpu: this.useGpu,
-        webgpuActive: Boolean(this.gpuEngine?.webgpuActive),
-        webgl2Active: Boolean(this.gpuEngine?.webgl2Active),
-        gpuActive: hwActive,
-        gpuLabel: gpuStatus,
-        gpuDispatches: this.gpuEngine?.totalGpuDispatches || 0,
-        gpuPositions: this.gpuEngine?.totalPositionsEvaluated || 0,
-        gpuLastError: this.gpuEngine?.lastError || null,
         engineLabel: this.engineLabel
       };
     }
@@ -485,8 +496,8 @@
     setPoolSize(count) {
       this.autoWorkersMode = count === 'auto' || !count;
       const requested = this.autoWorkersMode
-        ? getRecommendedWorkerCount(this.useGpu)
-        : parseInt(count, 10) || getRecommendedWorkerCount(this.useGpu);
+        ? getRecommendedWorkerCount()
+        : parseInt(count, 10) || getRecommendedWorkerCount();
       this.poolSize = Math.min(Math.max(requested, 1), this.maxAllowedWorkers);
       while (this.workers.length > this.poolSize) {
         const extra = this.workers.pop();
@@ -500,31 +511,23 @@
     }
 
     async init() {
-      const gpuPromise =
-        this.useGpu && this.gpuEngine
-          ? this.gpuEngine.init().catch(() => false)
-          : Promise.resolve(false);
-
       if (this.workers.length > 0 || this.useFallback) {
-        await gpuPromise;
         this._refreshEngineLabel();
         return;
       }
 
       if (typeof Worker === 'undefined') {
         this.useFallback = true;
-        await gpuPromise;
         this._refreshEngineLabel();
         return;
       }
 
       try {
         const primary = new StockfishUciWorker(this.stockfishPath);
-        await Promise.all([primary.init(), gpuPromise]);
+        await primary.init();
         this.workers.push(primary);
       } catch (_err) {
         this.useFallback = true;
-        await gpuPromise;
       }
       this._refreshEngineLabel();
     }
@@ -554,44 +557,38 @@
       }
     }
 
-    async evaluateGpuBatch(fens) {
-      if (!this.useGpu || !this.gpuEngine) return new Map();
-      try {
-        return await this.gpuEngine.evaluateBatch(fens);
-      } catch {
-        return new Map();
-      }
-    }
-
     async analyzeSingle(fen, options = {}) {
+      const depthUnit = options.depthUnit === 'moves' ? 'moves' : 'plies';
       const unlimited = isUnlimitedDepthOption(options.depth);
-      const depth = unlimited ? UNLIMITED_DEPTH_CAP : (parseInt(options.depth, 10) || 16);
+      const depth = unlimited ? UNLIMITED_DEPTH_CAP : (parseInt(options.depth, 10) || (depthUnit === 'moves' ? 8 : 16));
       const multiPv = options.searchMoves ? 1 : (options.multiPv || 3);
+      const hasCustomSkill = options.skillLevel !== undefined && Number(options.skillLevel) !== 20;
+      const skipCache = options.skipCache === true || unlimited || hasCustomSkill;
       const smKey = options.searchMoves ? `|sm:${options.searchMoves.join(',')}` : '';
-      const cacheKey = `${fen}|d${depth}|pv${multiPv}${smKey}`;
-      if (!options.skipCache && !unlimited && this.cache.has(cacheKey)) {
+      const cacheKey = `${fen}|d${depth}|u${depthUnit}|pv${multiPv}${smKey}`;
+      if (!skipCache && this.cache.has(cacheKey)) {
         return this.cache.get(cacheKey);
       }
 
       const terminal = checkTerminalPosition(fen);
       if (terminal) {
-        this.cache.set(cacheKey, terminal);
+        if (!hasCustomSkill) this.cache.set(cacheKey, terminal);
         return terminal;
       }
 
       await this.init();
 
       if (this.useFallback) {
-        const fallbackDepth = Math.min(4, Math.max(2, Math.floor(depth / 4)));
+        const skillNum = Number.isFinite(Number(options.skillLevel)) ? Number(options.skillLevel) : 20;
+        const fallbackDepth = hasCustomSkill
+          ? (skillNum <= 4 ? 1 : skillNum <= 10 ? 2 : 3)
+          : Math.min(4, Math.max(2, Math.floor(depth / 4)));
         const res = LocalFallbackEngine.analyzePosition(fen, {
           depth: fallbackDepth,
           multiPv,
           maxTimeMs: options.maxTimeMs || 500
         });
-        if (this.useGpu && this.gpuEngine) {
-          res.gpuEval = await this.gpuEngine.evaluateSingle(fen).catch(() => null);
-        }
-        this.cache.set(cacheKey, res);
+        if (!skipCache) this.cache.set(cacheKey, res);
         return res;
       }
 
@@ -599,34 +596,20 @@
         this.liveWorker = new StockfishUciWorker(this.stockfishPath);
         await this.liveWorker.init();
       }
-      const [res, gpuEval] = await Promise.all([
-        this.liveWorker.analyze(fen, options),
-        this.useGpu && this.gpuEngine ? this.gpuEngine.evaluateSingle(fen).catch(() => null) : Promise.resolve(null)
-      ]);
-      if (res && gpuEval) res.gpuEval = gpuEval;
-      if (res && !unlimited) this.cache.set(cacheKey, res);
+      const res = await this.liveWorker.analyze(fen, options);
+      if (res && !skipCache) this.cache.set(cacheKey, res);
       return res;
     }
 
     /**
-     * Evaluates an array of `{ key, fen, depth, multiPv, searchMoves, maxTimeMs }` tasks in parallel
-     * across CPU Stockfish workers while running GPU neural WDL evaluation concurrently.
+     * Evaluates an array of `{ key, fen, depth, multiPv, searchMoves, maxTimeMs }` tasks
+     * in parallel across CPU Stockfish WASM workers.
      */
-    async analyzeTasks(tasks, onProgress = null, options = {}) {
+    async analyzeTasks(tasks, onProgress = null) {
       const results = new Map();
       if (!Array.isArray(tasks) || tasks.length === 0) return results;
 
       await this.init();
-      const allFens = tasks.map((t) => t.fen);
-      const gpuMapPromise = this.evaluateGpuBatch(allFens);
-      // Launch continuous 2-ply WebGPU subtree minimax waves concurrently alongside CPU Stockfish workers!
-      const gpuSubtreePromise =
-        !options.skipSubtrees &&
-        this.useGpu &&
-        this.gpuEngine?.gpuHardwareActive &&
-        typeof this.gpuEngine.evaluateSubtrees === 'function'
-          ? this.gpuEngine.evaluateSubtrees(Array.from(new Set(allFens))).catch(() => new Map())
-          : Promise.resolve(new Map());
 
       const pending = [];
       for (const task of tasks) {
@@ -654,14 +637,9 @@
           activePool.map(async (worker) => {
             while (nextIdx < pending.length) {
               const item = pending[nextIdx++];
-              const subHint = this.gpuEngine?.subtreeCache?.get(item.fen) || null;
-              const effectiveMultiPv =
-                !item.searchMoves && subHint?.isClearMove && (item.multiPv || 1) >= 2
-                  ? 1
-                  : (item.multiPv || 1);
               const res = await worker.analyze(item.fen, {
                 depth: item.depth,
-                multiPv: effectiveMultiPv,
+                multiPv: item.multiPv || 1,
                 searchMoves: item.searchMoves || null,
                 maxTimeMs: item.maxTimeMs || 3000
               });
@@ -670,8 +648,6 @@
               if (onProgress) {
                 onProgress(results.size, tasks.length, {
                   activeWorkers: activePool.length,
-                  gpuActive: Boolean(this.useGpu && this.gpuEngine?.gpuHardwareActive),
-                  gpuPositions: this.gpuEngine?.totalPositionsEvaluated || 0,
                   elapsedMs: Date.now() - startedAt
                 });
               }
@@ -694,22 +670,12 @@
         }
       }
 
-      const [gpuMap, gpuSubtrees] = await Promise.all([gpuMapPromise, gpuSubtreePromise]);
-      for (const task of tasks) {
-        const r = results.get(task.key);
-        const g = gpuMap.get(task.fen);
-        const sub = gpuSubtrees.get(task.fen) || this.gpuEngine?.subtreeCache?.get(task.fen) || null;
-        if (r) {
-          if (g && !r.gpuEval) r.gpuEval = g;
-          if (sub && !r.gpuSubtree) r.gpuSubtree = sub;
-        }
-      }
       return results;
     }
 
     /**
-     * Analyzes an array of unique FENs concurrently using CPU workers + GPU neural co-processor.
-     * Supports adaptive per-position depth boosts via GPU tactical complexity pre-screening.
+     * Analyzes an array of unique FENs concurrently across Stockfish CPU workers.
+     * Uses optional Stage 0 `fenHints` to analyze opening book and tablebase FENs quickly.
      */
     async analyzeBatch(fens, options = {}, onProgress = null) {
       const baseDepth = parseInt(options.depth, 10) || 16;
@@ -720,80 +686,43 @@
 
       await this.init();
 
-      // Stage 1 (Hardware GPU Pass — WebGPU or WebGL2): Screen non-trivial game positions
-      // so forced/book/tablebase/clear moves offload CPU Stockfish work (~5x faster total review).
-      const gpuMap = await this.evaluateGpuBatch(uniqueFens);
-      let subMap = new Map();
-      const nonTrivialFens = fenHints
-        ? uniqueFens.filter((f) => {
-            const h = fenHints.get(f);
-            return !(h?.isBook || h?.isTablebase || h?.forcedMove);
-          })
-        : uniqueFens;
-      if (this.useGpu && this.gpuEngine?.gpuHardwareActive && typeof this.gpuEngine.evaluateSubtrees === 'function' && nonTrivialFens.length > 0) {
-        if (onProgress) {
-          onProgress(0, uniqueFens.length, {
-            phase: 'gpu',
-            depth: baseDepth,
-            gpuActive: true,
-            gpuPositions: this.gpuEngine.totalPositionsEvaluated || 0
-          });
-        }
-        subMap = await this.gpuEngine.evaluateSubtrees(nonTrivialFens, { maxRepliesPerMove: 24 }).catch(() => new Map());
-      }
-
       const tasks = uniqueFens.map((fen) => {
-        const g = gpuMap.get(fen);
-        const sub = subMap.get(fen);
         const hint = fenHints ? fenHints.get(fen) : null;
-        let taskDepth = baseDepth;
-        let taskMultiPv = options.forceFullMultiPv ? multiPv : Math.min(2, multiPv);
-        let taskMaxMs = Math.min(maxTimeMs, 2500);
-
-        if (hint?.isBook || hint?.isTablebase || hint?.forcedMove) {
-          taskDepth = Math.min(10, baseDepth);
-          taskMultiPv = 1;
-          taskMaxMs = 550;
-        } else if ((sub && sub.isClearMove) || (g && (g.whiteEp >= 0.93 || g.whiteEp <= 0.07))) {
-          taskDepth = baseDepth >= 14 ? Math.max(12, baseDepth - 2) : baseDepth;
-          taskMultiPv = 1;
-          taskMaxMs = 1500;
-        } else if (
-          options.adaptiveGpuBoost !== false &&
-          !sub?.isClearMove &&
-          ((g && g.complexity >= 0.66) || (sub && sub.complexity >= 0.66)) &&
-          baseDepth >= 12 &&
-          baseDepth < 20
-        ) {
-          taskDepth = baseDepth + 1;
-          taskMultiPv = Math.min(2, multiPv);
-          taskMaxMs = Math.min(maxTimeMs, 3000);
+        if (hint?.isBook || hint?.isTablebase) {
+          return {
+            key: fen,
+            fen,
+            depth: Math.min(10, baseDepth),
+            multiPv: 1,
+            maxTimeMs: 550
+          };
         }
-
         return {
           key: fen,
           fen,
-          depth: taskDepth,
-          multiPv: taskMultiPv,
-          maxTimeMs: taskMaxMs
+          depth: baseDepth,
+          multiPv: options.forceFullMultiPv ? multiPv : Math.min(2, multiPv),
+          maxTimeMs: Math.min(maxTimeMs, 2500)
         };
       });
 
-      return this.analyzeTasks(tasks, onProgress, { skipSubtrees: true });
+      return this.analyzeTasks(tasks, onProgress);
     }
 
     /**
-     * Streams live progressive CPU + GPU analysis (supporting fixed depths OR Unlimited `∞` depth).
+     * Streams live progressive Stockfish 19 Lite analysis (fixed depths OR Unlimited `∞` depth).
      */
     async analyzeLive(fen, options = {}, onUpdate = null) {
       const reqId = ++this.liveRequestId;
+      const depthUnit = options.depthUnit === 'moves' ? 'moves' : 'plies';
       const unlimited = isUnlimitedDepthOption(options.depth) || options.unlimited === true;
-      const depth = unlimited ? UNLIMITED_DEPTH_CAP : (parseInt(options.depth, 10) || 22);
+      const depth = unlimited ? UNLIMITED_DEPTH_CAP : (parseInt(options.depth, 10) || (depthUnit === 'moves' ? 18 : 22));
+      const targetPlies = unlimited ? UNLIMITED_DEPTH_CAP : (depthUnit === 'moves' ? movesToPlies(depth) : depth);
       const multiPv = options.multiPv || 3;
       const maxTimeMs = unlimited
         ? UNLIMITED_MAX_TIME_MS
-        : (options.maxTimeMs || Math.max(6000, depth * 450));
-      const cacheKey = `${fen}|d${depth}|pv${multiPv}`;
+        : (options.maxTimeMs || Math.max(6000, targetPlies * 450));
+      const cacheKey = `${fen}|d${depth}|u${depthUnit}|pv${multiPv}`;
 
       const terminal = checkTerminalPosition(fen);
       if (terminal) {
@@ -808,13 +737,10 @@
         return hit;
       }
 
-      // Emit cached shallower result OR instant <5ms GPU neural WDL preview while CPU Stockfish deepens
-      let emittedPreview = false;
       if (!options.skipCache && onUpdate) {
         for (const [k, v] of this.cache.entries()) {
-          if (k.startsWith(`${fen}|`) && v.pvLines && v.pvLines.length >= Math.min(multiPv, 2)) {
+          if (k.startsWith(`${fen}|`) && (!v.depthUnit || v.depthUnit === depthUnit) && v.pvLines && v.pvLines.length >= Math.min(multiPv, 2)) {
             onUpdate(v, false);
-            emittedPreview = true;
             break;
           }
         }
@@ -823,43 +749,13 @@
       await this.init();
       if (reqId !== this.liveRequestId) return null;
 
-      let gpuEval = null;
-      if (this.useGpu && this.gpuEngine) {
-        const [singleEv] = await Promise.all([
-          this.gpuEngine.evaluateSingle(fen).catch(() => null),
-          this.useGpu && this.gpuEngine.gpuHardwareActive && typeof this.gpuEngine.evaluateSubtrees === 'function'
-            ? this.gpuEngine.evaluateSubtrees([fen], { maxRepliesPerMove: 24 }).catch(() => null)
-            : Promise.resolve(null)
-        ]);
-        gpuEval = singleEv;
-        if (reqId !== this.liveRequestId) return null;
-        const subLive = this.gpuEngine.subtreeCache?.get(fen) || null;
-        if ((gpuEval || subLive) && !emittedPreview && onUpdate) {
-          onUpdate(
-            {
-              engine: gpuEval?.backend === 'webgpu' ? 'webgpu-preview' : (gpuEval?.backend === 'webgl2' ? 'webgl2-preview' : 'neural-preview'),
-              depth: 0,
-              cp: gpuEval?.cpApprox ?? 0,
-              mate: null,
-              wdl: gpuEval?.wdl ?? null,
-              gpuEval,
-              bestMoveUci: subLive?.bestMoveUci || null,
-              bestMoveSan: null,
-              pvLines: []
-            },
-            false
-          );
-        }
-      }
-
       if (this.useFallback) {
-        const fallbackDepth = Math.min(4, Math.max(2, Math.floor(depth / 4)));
+        const fallbackDepth = Math.min(4, Math.max(2, Math.floor(targetPlies / 4)));
         const res = LocalFallbackEngine.analyzePosition(fen, {
           depth: fallbackDepth,
           multiPv,
           maxTimeMs: Math.min(maxTimeMs, 500)
         });
-        if (gpuEval) res.gpuEval = gpuEval;
         this.cache.set(cacheKey, res);
         if (reqId === this.liveRequestId && onUpdate) onUpdate(res, true);
         return res;
@@ -873,24 +769,23 @@
 
       const res = await this.liveWorker.analyze(fen, {
         depth: unlimited ? 'infinite' : depth,
+        depthUnit,
         unlimited,
         multiPv,
         maxTimeMs,
         isCancelled: () => reqId !== this.liveRequestId,
         onProgress: (partial) => {
           if (reqId === this.liveRequestId && onUpdate) {
-            if (gpuEval) partial.gpuEval = gpuEval;
             onUpdate(partial, false);
           }
         }
       });
 
       if (!res || reqId !== this.liveRequestId) return null;
-      if (gpuEval) res.gpuEval = gpuEval;
       if (!unlimited && res.depth >= depth) {
         this.cache.set(cacheKey, res);
-      } else if (res.depth >= 10) {
-        this.cache.set(`${fen}|d${res.depth}|pv${multiPv}`, res);
+      } else if ((res.plyDepth || res.depth) >= 10) {
+        this.cache.set(`${fen}|d${res.depth}|u${depthUnit}|pv${multiPv}`, res);
       }
       if (onUpdate) onUpdate(res, true);
       return res;
@@ -913,7 +808,11 @@
   }
 
   return {
+    FULL_MOVE_DEPTH_MULTIPLIER,
     UNLIMITED_DEPTH_CAP,
+    PLAY_ENGINE_PRESETS,
+    movesToPlies,
+    pliesToMoves,
     isUnlimitedDepthOption,
     getHardwareThreads,
     getRecommendedWorkerCount,

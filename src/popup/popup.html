@@ -18,10 +18,10 @@
         </span>
         <div class="brand-text">
           <h1>Local Game Review</h1>
-          <span class="brand-sub">Stockfish 19 + WebGPU</span>
+          <span class="brand-sub">Stockfish 19 Lite · Local</span>
         </div>
       </div>
-      <span id="ext-version-pill" class="version-pill">v2.1.0</span>
+      <span id="ext-version-pill" class="version-pill">v2.4.0</span>
     </header>
 
     <!-- Current Chess.com Tab Status Card (Only Opens in New Tab) -->
@@ -57,6 +57,28 @@
         </span>
       </label>
 
+      <!-- Eval Bar Best Move Arrow ON/OFF -->
+      <label class="toggle-row" for="toggle-eval-best-move">
+        <div class="toggle-copy">
+          <span class="toggle-title">Eval Bar Best Move</span>
+        </div>
+        <span class="switch">
+          <input id="toggle-eval-best-move" type="checkbox" checked />
+          <span class="switch-slider"></span>
+        </span>
+      </label>
+
+      <!-- Option 2: Player Stats (W/L/D, Accuracy, Device, Account Age) -->
+      <label class="toggle-row" for="toggle-player-stats">
+        <div class="toggle-copy">
+          <span class="toggle-title">Player Stats (W/L/D &amp; Acc)</span>
+        </div>
+        <span class="switch">
+          <input id="toggle-player-stats" type="checkbox" checked />
+          <span class="switch-slider"></span>
+        </span>
+      </label>
+
       <!-- Option 2: Free Unlimited Puzzles -->
       <label class="toggle-row" for="toggle-free-puzzles">
         <div class="toggle-copy">
@@ -82,21 +104,21 @@
       <div class="qs-row">
         <label for="popup-depth">Review Depth</label>
         <select id="popup-depth" class="qs-select">
-          <option value="12">Depth 12 (Fast)</option>
-          <option value="14">Depth 14</option>
-          <option value="16" selected>Depth 16 (Standard)</option>
-          <option value="18">Depth 18 (Deep)</option>
-          <option value="20">Depth 20 (Ultra)</option>
-          <option value="22">Depth 22 (Max)</option>
+          <option value="6">6 moves (Fast · 12p)</option>
+          <option value="8" selected>8 moves (Standard · 16p)</option>
+          <option value="10">10 moves (Deep · 20p)</option>
+          <option value="12">12 moves (Ultra · 24p)</option>
+          <option value="14">14 moves (28p)</option>
+          <option value="18">18 moves (Max · 36p)</option>
         </select>
       </div>
       <div class="qs-row">
         <label for="popup-eval-depth">Eval Bar Depth</label>
         <select id="popup-eval-depth" class="qs-select">
-          <option value="14">Depth 14</option>
-          <option value="18">Depth 18</option>
-          <option value="22" selected>Depth 22</option>
-          <option value="26">Depth 26</option>
+          <option value="8">8 moves (16p)</option>
+          <option value="12">12 moves (24p)</option>
+          <option value="14">14 moves (28p)</option>
+          <option value="18" selected>18 moves (36p)</option>
           <option value="infinite">∞ Unlimited</option>
         </select>
       </div>
@@ -104,13 +126,17 @@
         <label for="popup-workers">CPU Threads</label>
         <select id="popup-workers" class="qs-select"></select>
       </div>
-      <label class="toggle-row qs-toggle-row" for="popup-use-gpu">
-        <span class="qs-toggle-label">CPU + GPU Hybrid</span>
-        <span class="switch">
-          <input id="popup-use-gpu" type="checkbox" checked />
-          <span class="switch-slider"></span>
-        </span>
-      </label>
+      <div class="qs-row">
+        <label for="popup-stats-interval">Stats Period</label>
+        <select id="popup-stats-interval" class="qs-select">
+          <option value="last 6 hours">Last 6 hours</option>
+          <option value="last 12 hours" selected>Last 12 hours</option>
+          <option value="last 24 hours">Last 24 hours</option>
+          <option value="last 3 days">Last 3 days</option>
+          <option value="last week">Last week</option>
+          <option value="last month">Last month</option>
+        </select>
+      </div>
     </section>
 
     <div id="popup-error" class="popup-error hidden"></div>

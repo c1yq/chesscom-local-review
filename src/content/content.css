@@ -19,9 +19,9 @@
 .clgr-host-floating,
 .clgr-puzzles-floating {
   position: fixed !important;
-  top: 10px !important;
-  right: 14px !important;
-  bottom: auto !important;
+  bottom: 16px !important;
+  right: 16px !important;
+  top: auto !important;
   left: auto !important;
   display: block !important;
   width: auto !important;

@@ -26,6 +26,7 @@
   const { SOUND_THEMES, SoundManager } = window.ChessSounds;
   const {
     EnginePool,
+    PLAY_ENGINE_PRESETS,
     isUnlimitedDepthOption,
     getHardwareThreads,
     getRecommendedWorkerCount
@@ -149,9 +150,10 @@
       autoOpenOnFinish: false,
       userExplicitAutoOpen: false,
       playSounds: true,
-      depth: 16,
+      depth: 8,
       evalBarDepth: 18,
-      useGpu: true,
+      depthUnit: 'moves',
+      showBestMove: true,
       workers: 'auto',
       multiPv: 3,
       maxTimeMs: 5000,
@@ -191,6 +193,19 @@
     drillQueue: [],
     drillIndex: 0,
     drillSolved: 0,
+    playEngineActive: false,
+    playEngineStartFen: null,
+    playEngineFen: null,
+    playEngineUserColor: 'w',
+    playEngineLevel: 'club',
+    playEngineHistory: [],
+    playEngineThinking: false,
+    playEngineRunId: 0,
+    playEngineHintUci: null,
+    playEngineGameOver: false,
+    recentFilter: 'all',
+    loadModalTab: 'recent',
+    clearRecentArmedUntil: 0,
     userHighlights: new Map(), // sq -> 'red' | 'green' | 'blue' | 'yellow'
     userArrows: [], // [{ from, to, color }]
     rightDragFrom: null,
@@ -224,6 +239,7 @@
     evalBar: document.getElementById('eval-bar'),
     evalDepthChip: document.getElementById('eval-depth-chip'),
     evalDepthMenu: document.getElementById('eval-depth-menu'),
+    evalBestMoveToggle: document.getElementById('eval-best-move-toggle'),
     evalBarBlack: document.getElementById('eval-bar-black'),
     evalBarWhite: document.getElementById('eval-bar-white'),
     evalScoreTop: document.getElementById('eval-score-top'),
@@ -275,10 +291,20 @@
     coachActionsRow: document.getElementById('coach-actions-row'),
     btnFollowUp: document.getElementById('btn-show-followup'),
     btnRetryMove: document.getElementById('btn-retry-move'),
+    btnPlayVsEngine: document.getElementById('btn-play-vs-engine'),
+    btnAnalysisPlayVsEngine: document.getElementById('btn-analysis-play-vs-engine'),
     retryBanner: document.getElementById('retry-banner'),
     retryMessage: document.getElementById('retry-message'),
     variationBanner: document.getElementById('variation-banner'),
     variationMessage: document.getElementById('variation-message'),
+    playEngineBanner: document.getElementById('play-engine-banner'),
+    playEngineStatus: document.getElementById('play-engine-status'),
+    playEngineLevel: document.getElementById('play-engine-level'),
+    btnPlayEngineUndo: document.getElementById('btn-play-engine-undo'),
+    btnPlayEngineHint: document.getElementById('btn-play-engine-hint'),
+    btnPlayEngineSwap: document.getElementById('btn-play-engine-swap'),
+    btnPlayEngineReset: document.getElementById('btn-play-engine-reset'),
+    btnExitPlayEngine: document.getElementById('btn-exit-play-engine'),
     horizontalMoveStrip: document.getElementById('horizontal-move-strip'),
     liveEngineDot: document.getElementById('live-engine-dot'),
     engineDepthBadge: document.getElementById('engine-depth-badge'),
@@ -351,6 +377,19 @@
     for (const [k, v] of Object.entries(obj)) {
       try {
         localStorage.setItem(`clgr_${k}`, JSON.stringify(v));
+      } catch {}
+    }
+  }
+
+  async function storageRemoveKeys(keys) {
+    const arr = Array.isArray(keys) ? keys : [keys];
+    if (arr.length === 0) return;
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local?.remove) {
+      return chrome.storage.local.remove(arr);
+    }
+    for (const k of arr) {
+      try {
+        localStorage.removeItem(`clgr_${k}`);
       } catch {}
     }
   }
@@ -604,6 +643,7 @@
   /* -------------------- Board & Overlay Rendering -------------------- */
 
   function getDisplayedFen() {
+    if (state.playEngineActive && state.playEngineFen) return state.playEngineFen;
     if (state.variationFen) return state.variationFen;
     if (!state.parsedGame) return window.ChessCore.START_FEN;
     if (state.currentPly === 0) return state.parsedGame.startFen;
@@ -626,7 +666,11 @@
     let activeClassification = null;
     let bestArrowMove = null;
 
-    if (state.variationFen) {
+    if (state.playEngineActive) {
+      const lastEntry = state.playEngineHistory[state.playEngineHistory.length - 1];
+      lastMove = lastEntry ? { from: lastEntry.move.from, to: lastEntry.move.to } : null;
+      bestArrowMove = state.playEngineHintUci || null;
+    } else if (state.variationFen) {
       lastMove = state.variationLastMove;
       if (state.variationEval?.bestMoveUci) {
         bestArrowMove = state.variationEval.bestMoveUci;
@@ -744,6 +788,9 @@
             return;
           }
           if (ev.button === 0 && pieceChar && pieceColor(pieceChar) === game.turn) {
+            if (state.playEngineActive && (state.playEngineThinking || state.playEngineGameOver || game.turn !== state.playEngineUserColor)) {
+              return;
+            }
             if (state.userHighlights.size > 0 || state.userArrows.length > 0) {
               clearUserDrawings();
             }
@@ -798,12 +845,14 @@
     }
 
     const baseArrows = [];
-    if (bestArrowMove) baseArrows.push({ uci: bestArrowMove, type: 'best' });
+    if (bestArrowMove && (state.settings.showBestMove !== false || (state.playEngineActive && state.playEngineHintUci))) {
+      baseArrows.push({ uci: bestArrowMove, type: 'best' });
+    }
     if (state.previewArrowUci) baseArrows.push({ uci: state.previewArrowUci, type: 'preview' });
     renderArrows(baseArrows);
     renderUserArrows();
 
-    if (!state.variationFen && !state.retryMode && lastMove && activeClassification) {
+    if (!state.playEngineActive && !state.variationFen && !state.retryMode && lastMove && activeClassification) {
       const coords = algebraicToDisplayCoords(lastMove.to);
       const pctLeft = (coords.col + 1) * 12.5;
       const pctTop = coords.row * 12.5;
@@ -1082,16 +1131,60 @@
     renderSide('bottom', bottomInfo, bottomColor);
   }
 
-  function updateEvalDepthChip(curDepth = null, isThinking = false) {
+  function updateEvalDepthChip(curDepth = null, isThinking = false, isMate = false, plyDepth = null) {
     if (!els.evalDepthChip) return;
     const unlimited = isUnlimitedDepthOption(state.settings.evalBarDepth);
-    const dNum = typeof curDepth === 'number' && curDepth > 0 ? curDepth : (state.settings.depth || 16);
     if (curDepth === 0 && isThinking) {
-      els.evalDepthChip.textContent = state.enginePool?.gpuEngine?.gpuHardwareActive ? 'GPU' : 'd..';
+      els.evalDepthChip.textContent = 'd..';
+      els.evalDepthChip.title = 'Calculating (Click to set Eval Bar depth)';
+    } else if (curDepth === 0 && !isThinking) {
+      els.evalDepthChip.textContent = isMate ? '#' : 'end';
+      els.evalDepthChip.title = 'Terminal position';
     } else {
+      const dNum = typeof curDepth === 'number' && curDepth > 0 ? curDepth : (state.settings.depth || 8);
+      const plies = plyDepth || dNum * 2;
       els.evalDepthChip.textContent = unlimited ? `d${dNum}·∞` : `d${dNum}`;
+      els.evalDepthChip.title = `${dNum} moves (${plies} plies) — Click to set Eval Bar depth`;
     }
     els.evalDepthChip.classList.toggle('thinking', Boolean(isThinking));
+  }
+
+  const VALID_EVAL_BAR_MOVE_DEPTHS = new Set([8, 12, 14, 18]);
+
+  function normalizeReviewSettingsDepth(raw) {
+    const out = { ...(raw || {}) };
+    if (out.depthUnit !== 'moves') {
+      out.depth = Math.max(6, Math.min(18, Math.round((parseInt(out.depth, 10) || 16) / 2)));
+      out.evalBarDepth = isUnlimitedDepthOption(out.evalBarDepth) ? 'infinite' : 18;
+      out.depthUnit = 'moves';
+    } else {
+      out.depth = Math.max(4, Math.min(20, parseInt(out.depth, 10) || 8));
+      if (isUnlimitedDepthOption(out.evalBarDepth)) {
+        out.evalBarDepth = 'infinite';
+      } else {
+        const parsedEb = parseInt(out.evalBarDepth, 10);
+        out.evalBarDepth = VALID_EVAL_BAR_MOVE_DEPTHS.has(parsedEb) ? parsedEb : 18;
+      }
+    }
+    return out;
+  }
+
+  function toDisplayMoveDepth(evalObj, fallbackMoves = state.settings.depth || 8) {
+    if (!evalObj) return { moves: fallbackMoves, plies: fallbackMoves * 2 };
+    if (typeof evalObj.moveDepth === 'number' && evalObj.moveDepth > 0) {
+      return { moves: evalObj.moveDepth, plies: evalObj.plyDepth || evalObj.moveDepth * 2 };
+    }
+    if (evalObj.depthUnit === 'moves' && typeof evalObj.depth === 'number') {
+      return { moves: evalObj.depth, plies: evalObj.plyDepth || evalObj.depth * 2 };
+    }
+    if (typeof evalObj.depth === 'number' && evalObj.depth > 0) {
+      return {
+        moves: Math.max(1, Math.floor(evalObj.depth / 2)),
+        plies: evalObj.depth
+      };
+    }
+    const m = fallbackMoves || 8;
+    return { moves: m, plies: m * 2 };
   }
 
   function syncEvalDepthMenuActive() {
@@ -1102,11 +1195,22 @@
     els.evalDepthMenu.querySelectorAll('.eval-depth-opt').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.depth === curStr);
     });
+    if (els.evalBestMoveToggle) {
+      const on = state.settings.showBestMove !== false;
+      els.evalBestMoveToggle.classList.toggle('off', !on);
+      els.evalBestMoveToggle.textContent = on ? '✓ Best Move' : '○ Best Move';
+    }
   }
 
   function updateEvalBar(cp, mate, wdl = null, depthMeta = null) {
-    const whiteEp = evalToWhiteExpectedPoints(cp, mate, wdl, depthMeta?.gpuEval || null);
-    const whitePct = Math.max(4, Math.min(96, whiteEp * 100));
+    const isForcedMate = mate !== null && mate !== undefined;
+    const whiteWinning = isForcedMate
+      ? (mate > 0 || (mate === 0 && (cp || 0) >= 0))
+      : (cp || 0) >= 0;
+    const whiteEp = evalToWhiteExpectedPoints(cp, mate, wdl);
+    const whitePct = isForcedMate
+      ? (whiteWinning ? 100 : 0)
+      : Math.max(4, Math.min(96, whiteEp * 100));
     const blackPct = 100 - whitePct;
 
     if (!state.isFlipped) {
@@ -1119,9 +1223,7 @@
       els.evalBarWhite.style.background = '#403d39';
     }
 
-    const label = formatEvalLabel(cp, mate).replace(/^\+/, '');
-    const whiteWinning =
-      mate !== null && mate !== undefined && mate !== 0 ? mate > 0 : (cp || 0) >= 0;
+    const label = formatEvalLabel(cp, mate).replace(/^[+-]/, '');
 
     if (!state.isFlipped) {
       els.evalScoreBottom.textContent = whiteWinning ? label : '';
@@ -1136,7 +1238,12 @@
     }
 
     if (depthMeta && typeof depthMeta === 'object' && 'depth' in depthMeta) {
-      updateEvalDepthChip(depthMeta.depth, Boolean(depthMeta.thinking));
+      updateEvalDepthChip(
+        depthMeta.depth,
+        Boolean(depthMeta.thinking),
+        mate !== null && mate !== undefined,
+        depthMeta.plies ?? null
+      );
     }
   }
 
@@ -1181,6 +1288,10 @@
 
   function tryMoveFromTo(fromAlg, toAlg, game) {
     stopFollowUp();
+    if (state.playEngineActive && (state.playEngineThinking || state.playEngineGameOver || game.turn !== state.playEngineUserColor)) {
+      renderBoard();
+      return false;
+    }
     const matching = game
       .legalMoves()
       .filter((m) => sqToAlgebraic(m.from) === fromAlg && sqToAlgebraic(m.to) === toAlg);
@@ -1202,6 +1313,10 @@
   function handleSquareClick(alg, game) {
     stopFollowUp();
     closePromotionChooser();
+
+    if (state.playEngineActive && (state.playEngineThinking || state.playEngineGameOver || game.turn !== state.playEngineUserColor)) {
+      return;
+    }
 
     if (state.selectedSq) {
       const matching = state.legalTargets.filter((m) => m.toAlg === alg);
@@ -1241,6 +1356,14 @@
   async function executeUserMoveOnBoard(uci) {
     const fenBefore = getDisplayedFen();
     const game = new ChessGame(fenBefore);
+    const turnBefore = game.turn;
+    if (
+      state.playEngineActive &&
+      (state.playEngineThinking || state.playEngineGameOver || turnBefore !== state.playEngineUserColor)
+    ) {
+      renderBoard();
+      return;
+    }
     const moveRes = game.move(uci);
     state.selectedSq = null;
     state.legalTargets = [];
@@ -1250,6 +1373,11 @@
     }
 
     queueMoveSlideAnimation(moveRes, false);
+
+    if (state.playEngineActive) {
+      await handlePlayEngineUserMove(moveRes);
+      return;
+    }
 
     if (state.retryMode && state.retryTargetPly) {
       await handleRetryMoveAttempt(moveRes);
@@ -1270,27 +1398,31 @@
 
     els.engineLinesList.innerHTML = '<div class="engine-line-empty">Calculating...</div>';
     if (els.liveEngineDot) els.liveEngineDot.classList.remove('hidden');
+    updateEvalDepthChip(0, true);
     const targetFen = moveRes.fenAfter;
-    const varDepth = isUnlimitedDepthOption(state.settings.evalBarDepth)
+    const unlimitedVar = isUnlimitedDepthOption(state.settings.evalBarDepth);
+    const varDepth = unlimitedVar
       ? 'infinite'
-      : Math.max(parseInt(state.settings.evalBarDepth, 10) || 18, state.settings.depth || 16);
+      : (parseInt(state.settings.evalBarDepth, 10) || 18);
     state.enginePool.analyzeLive(
       targetFen,
       {
         depth: varDepth,
+        depthUnit: 'moves',
         multiPv: state.settings.multiPv || 3,
-        maxTimeMs: state.settings.maxTimeMs || 6500
+        maxTimeMs: unlimitedVar ? 300000 : Math.max(state.settings.maxTimeMs || 12000, varDepth * 2400)
       },
       (evalRes, isDone) => {
         if (state.variationFen !== targetFen) return;
         state.variationEval = evalRes;
         if (els.liveEngineDot) els.liveEngineDot.classList.toggle('hidden', isDone);
+        const dm = toDisplayMoveDepth(evalRes, 0);
         updateEvalBar(evalRes.cp, evalRes.mate, evalRes.wdl, {
-          depth: evalRes.depth,
-          thinking: !isDone,
-          gpuEval: evalRes.gpuEval
+          depth: dm.moves,
+          plies: dm.plies,
+          thinking: !isDone
         });
-        renderEngineLines(evalRes.pvLines, evalRes.depth, targetFen);
+        renderEngineLines(evalRes.pvLines, dm.moves, targetFen, dm);
         renderBoard();
       }
     );
@@ -1421,6 +1553,305 @@
     renderBoard();
   }
 
+  /* -------------------- Play vs Stockfish Mode -------------------- */
+
+  function checkPlayEngineTerminal(fen) {
+    const g = new ChessGame(fen);
+    if (g.legalMoves().length === 0) {
+      if (g.inCheck(g.turn)) {
+        return g.turn === state.playEngineUserColor
+          ? 'Checkmate — Stockfish wins'
+          : 'Checkmate! You win!';
+      }
+      return 'Draw by stalemate';
+    }
+    if (g.halfmove >= 100) return 'Draw (50-move rule)';
+    if (g.isInsufficientMaterial()) return 'Draw (insufficient material)';
+    const curKey = g.getPositionKey();
+    const allFens = [state.playEngineStartFen, ...state.playEngineHistory.map((h) => h.fenAfter)];
+    let reps = 0;
+    for (const f of allFens) {
+      if (typeof f === 'string' && f.split(/\s+/).slice(0, 4).join(' ') === curKey) reps++;
+    }
+    if (reps >= 3) return 'Draw by repetition';
+    return null;
+  }
+
+  function syncPlayEngineControls() {
+    if (els.btnPlayEngineUndo) {
+      els.btnPlayEngineUndo.disabled = !state.playEngineActive || state.playEngineHistory.length === 0;
+    }
+    const userTurn =
+      Boolean(state.playEngineFen) && new ChessGame(state.playEngineFen).turn === state.playEngineUserColor;
+    if (els.btnPlayEngineHint) {
+      els.btnPlayEngineHint.disabled =
+        !state.playEngineActive || state.playEngineThinking || state.playEngineGameOver || !userTurn;
+    }
+  }
+
+  function updatePlayEngineStatusText(customText = null) {
+    syncPlayEngineControls();
+    if (!els.playEngineStatus) return;
+    if (customText) {
+      els.playEngineStatus.textContent = customText;
+      return;
+    }
+    const sideName = state.playEngineUserColor === 'w' ? 'White' : 'Black';
+    if (state.playEngineThinking) {
+      els.playEngineStatus.textContent = `Playing ${sideName} · Stockfish thinking...`;
+      return;
+    }
+    const turn = state.playEngineFen ? new ChessGame(state.playEngineFen).turn : 'w';
+    els.playEngineStatus.textContent =
+      turn === state.playEngineUserColor
+        ? `Playing ${sideName} vs Stockfish · Your turn`
+        : `Playing ${sideName} vs Stockfish`;
+  }
+
+  function exitPlayEngineMode(silent = false) {
+    if (!state.playEngineActive) return;
+    state.playEngineRunId++;
+    state.playEngineActive = false;
+    state.playEngineStartFen = null;
+    state.playEngineFen = null;
+    state.playEngineHistory = [];
+    state.playEngineThinking = false;
+    state.playEngineHintUci = null;
+    state.playEngineGameOver = false;
+    state.selectedSq = null;
+    state.legalTargets = [];
+    if (els.playEngineBanner) els.playEngineBanner.classList.add('hidden');
+    if (state.enginePool) state.enginePool.stopLive();
+    if (!silent) {
+      updateCurrentMovePanel();
+      renderBoard();
+    }
+  }
+
+  async function triggerPlayEngineReply(runId) {
+    if (!state.playEngineActive || runId !== state.playEngineRunId || !state.playEngineFen) return;
+    const termBefore = checkPlayEngineTerminal(state.playEngineFen);
+    if (termBefore) {
+      state.playEngineGameOver = true;
+      state.playEngineThinking = false;
+      updatePlayEngineStatusText(termBefore);
+      return;
+    }
+
+    state.playEngineThinking = true;
+    state.playEngineHintUci = null;
+    updatePlayEngineStatusText();
+
+    const preset = PLAY_ENGINE_PRESETS[state.playEngineLevel] || PLAY_ENGINE_PRESETS.club;
+    let res = null;
+    try {
+      res = await state.enginePool.analyzeSingle(state.playEngineFen, {
+        depth: preset.depth,
+        depthUnit: 'plies',
+        skillLevel: preset.skillLevel,
+        multiPv: 1,
+        maxTimeMs: preset.maxTimeMs,
+        skipCache: true
+      });
+    } catch {}
+
+    if (!state.playEngineActive || runId !== state.playEngineRunId) return;
+
+    const g = new ChessGame(state.playEngineFen);
+    let moveUci = res?.bestMoveUci;
+    let engMove = moveUci ? g.move(moveUci) : null;
+    if (!engMove) {
+      const legal = g.legalMoves();
+      if (legal.length > 0) {
+        const fb = legal[0];
+        const uci = `${sqToAlgebraic(fb.from)}${sqToAlgebraic(fb.to)}${fb.promotion || ''}`;
+        engMove = g.move(uci);
+      }
+    }
+
+    state.playEngineThinking = false;
+    if (!engMove) {
+      const termMsg = checkPlayEngineTerminal(state.playEngineFen);
+      state.playEngineGameOver = Boolean(termMsg);
+      updatePlayEngineStatusText(termMsg || 'Game over');
+      renderBoard();
+      return;
+    }
+
+    const fenBefore = state.playEngineFen;
+    state.playEngineHistory.push({ fenBefore, fenAfter: engMove.fenAfter, move: engMove });
+    state.playEngineFen = engMove.fenAfter;
+    queueMoveSlideAnimation(engMove, false);
+    if (res) {
+      const dm = toDisplayMoveDepth(res, Math.max(1, Math.floor(preset.depth / 2)));
+      updateEvalBar(res.cp, res.mate, res.wdl, {
+        depth: dm.moves,
+        plies: dm.plies,
+        thinking: false
+      });
+    }
+    const termAfter = checkPlayEngineTerminal(engMove.fenAfter);
+    soundManager.playMove(engMove, { isOpponent: true, isGameEnd: Boolean(termAfter) });
+    if (termAfter) {
+      state.playEngineGameOver = true;
+      updatePlayEngineStatusText(termAfter);
+    } else {
+      updatePlayEngineStatusText();
+    }
+    renderBoard();
+  }
+
+  async function handlePlayEngineUserMove(moveRes) {
+    const fenBefore = state.playEngineFen;
+    state.playEngineHistory.push({ fenBefore, fenAfter: moveRes.fenAfter, move: moveRes });
+    state.playEngineFen = moveRes.fenAfter;
+    state.playEngineHintUci = null;
+
+    const termMsg = checkPlayEngineTerminal(moveRes.fenAfter);
+    soundManager.playMove(moveRes, { isOpponent: false, isGameEnd: Boolean(termMsg) });
+    renderBoard();
+
+    if (termMsg) {
+      state.playEngineGameOver = true;
+      updatePlayEngineStatusText(termMsg);
+      return;
+    }
+    await triggerPlayEngineReply(state.playEngineRunId);
+  }
+
+  function startPlayVsEngine() {
+    if (!state.parsedGame || state.isAnalyzing) return;
+    stopFollowUp();
+    stopLiveAnalysis();
+    closePromotionChooser();
+    if (state.autoPlayTimer) toggleAutoPlay();
+    if (state.retryMode) exitRetryMode();
+
+    let startFen = getDisplayedFen();
+    let userColor = new ChessGame(startFen).turn;
+    if (!state.variationFen && state.currentPly > 0) {
+      const analyzed = state.reviewReport?.moves?.[state.currentPly - 1];
+      if (analyzed && ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(analyzed.classification?.key)) {
+        startFen = analyzed.fenBefore;
+        userColor = analyzed.color;
+      }
+    }
+
+    if (state.variationFen) {
+      state.variationFen = null;
+      state.variationEval = null;
+      state.variationLastMove = null;
+      els.variationBanner.classList.add('hidden');
+    }
+
+    state.playEngineActive = true;
+    state.playEngineStartFen = startFen;
+    state.playEngineFen = startFen;
+    state.playEngineUserColor = userColor;
+    state.playEngineHistory = [];
+    state.playEngineThinking = false;
+    state.playEngineHintUci = null;
+    state.playEngineGameOver = false;
+    state.selectedSq = null;
+    state.legalTargets = [];
+    state.playEngineRunId++;
+
+    if (els.playEngineLevel) els.playEngineLevel.value = state.playEngineLevel;
+    if (els.playEngineBanner) els.playEngineBanner.classList.remove('hidden');
+    updatePlayEngineStatusText();
+    renderBoard();
+
+    const termInit = checkPlayEngineTerminal(startFen);
+    if (termInit) {
+      state.playEngineGameOver = true;
+      updatePlayEngineStatusText(termInit);
+    } else if (new ChessGame(startFen).turn !== userColor) {
+      void triggerPlayEngineReply(state.playEngineRunId);
+    }
+  }
+
+  function undoPlayEngineTurn() {
+    if (!state.playEngineActive || state.playEngineHistory.length === 0) return;
+    state.playEngineRunId++;
+    state.playEngineThinking = false;
+    state.playEngineGameOver = false;
+    state.playEngineHintUci = null;
+    state.selectedSq = null;
+    state.legalTargets = [];
+    if (state.enginePool) state.enginePool.stopLive();
+
+    let lastPopped = state.playEngineHistory.pop();
+    while (
+      state.playEngineHistory.length > 0 &&
+      new ChessGame(lastPopped.fenBefore).turn !== state.playEngineUserColor
+    ) {
+      lastPopped = state.playEngineHistory.pop();
+    }
+    state.playEngineFen = lastPopped ? lastPopped.fenBefore : state.playEngineStartFen;
+    updatePlayEngineStatusText();
+    renderBoard();
+  }
+
+  function swapPlayEngineSide() {
+    if (!state.playEngineActive) return;
+    state.playEngineRunId++;
+    state.playEngineThinking = false;
+    state.playEngineHintUci = null;
+    state.selectedSq = null;
+    state.legalTargets = [];
+    state.playEngineUserColor = state.playEngineUserColor === 'w' ? 'b' : 'w';
+    updatePlayEngineStatusText();
+    renderBoard();
+    if (!state.playEngineGameOver && state.playEngineFen && new ChessGame(state.playEngineFen).turn !== state.playEngineUserColor) {
+      void triggerPlayEngineReply(state.playEngineRunId);
+    }
+  }
+
+  async function requestPlayEngineHint() {
+    if (!state.playEngineActive || state.playEngineThinking || state.playEngineGameOver || !state.playEngineFen) return;
+    const turn = new ChessGame(state.playEngineFen).turn;
+    if (turn !== state.playEngineUserColor) return;
+    const runId = state.playEngineRunId;
+    updatePlayEngineStatusText('Finding hint...');
+    try {
+      const res = await state.enginePool.analyzeSingle(state.playEngineFen, {
+        depth: 12,
+        depthUnit: 'plies',
+        skillLevel: 20,
+        multiPv: 1,
+        maxTimeMs: 1200
+      });
+      if (!state.playEngineActive || runId !== state.playEngineRunId) return;
+      if (res?.bestMoveUci) {
+        state.playEngineHintUci = res.bestMoveUci;
+        updatePlayEngineStatusText(`Hint: ${res.bestMoveSan || res.bestMoveUci}`);
+        renderBoard();
+      } else {
+        updatePlayEngineStatusText();
+      }
+    } catch {
+      if (state.playEngineActive && runId === state.playEngineRunId) updatePlayEngineStatusText();
+    }
+  }
+
+  function resetPlayEngineSession() {
+    if (!state.playEngineActive || !state.playEngineStartFen) return;
+    state.playEngineRunId++;
+    state.playEngineFen = state.playEngineStartFen;
+    state.playEngineHistory = [];
+    state.playEngineThinking = false;
+    state.playEngineHintUci = null;
+    state.playEngineGameOver = false;
+    state.selectedSq = null;
+    state.legalTargets = [];
+    if (state.enginePool) state.enginePool.stopLive();
+    updatePlayEngineStatusText();
+    renderBoard();
+    if (new ChessGame(state.playEngineFen).turn !== state.playEngineUserColor) {
+      void triggerPlayEngineReply(state.playEngineRunId);
+    }
+  }
+
   /* -------------------- Follow-Up Animator (Show Moves) -------------------- */
 
   function stopFollowUp() {
@@ -1515,8 +1946,10 @@
     }
   }
 
-  function renderEngineLines(pvLines, depth, baseFen) {
-    els.engineDepthBadge.textContent = `depth=${depth || state.settings.depth}`;
+  function renderEngineLines(pvLines, depth, baseFen, depthMeta = null) {
+    const dNum = depth ?? (state.settings.depth || 8);
+    const plies = depthMeta?.plies ?? dNum * 2;
+    els.engineDepthBadge.textContent = `d${dNum} (${dNum}m · ${plies}p)`;
     if (!pvLines || pvLines.length === 0) {
       els.engineLinesList.innerHTML = '<div class="engine-line-empty">Terminal position.</div>';
       return;
@@ -1583,13 +2016,12 @@
   }
 
   function shouldStreamLiveEvalForCurrentView() {
-    if (state.isAnalyzing || !state.enginePool) return false;
+    if (state.isAnalyzing || state.playEngineActive || !state.enginePool) return false;
     if (state.activeTab === 'moves') return true;
-    // Also stream live deepening on the Eval Bar in Review tab when user selected Unlimited (∞) or clicked a custom depth!
-    if (state.reviewSubView === 'move-by-move') {
-      if (isUnlimitedDepthOption(state.settings.evalBarDepth) || state.evalBarManualLive) {
-        return true;
-      }
+    // Also stream live deepening on the Eval Bar in Review tab (Overview, Pre-Analysis, or Move-by-Move)
+    // whenever Unlimited (∞) or a custom Eval Bar depth was chosen.
+    if (isUnlimitedDepthOption(state.settings.evalBarDepth) || state.evalBarManualLive) {
+      return true;
     }
     return false;
   }
@@ -1602,20 +2034,22 @@
     const unlimited = isUnlimitedDepthOption(state.settings.evalBarDepth);
     const liveDepth = unlimited
       ? 'infinite'
-      : Math.max(parseInt(state.settings.evalBarDepth, 10) || 18, state.settings.depth || 16);
+      : (parseInt(state.settings.evalBarDepth, 10) || 18);
     if (!unlimited && state.liveAnalysisFen === fen && state.liveAnalysisEval && state.liveAnalysisEval.depth >= liveDepth) {
       return;
     }
     state.liveAnalysisFen = fen;
     state.liveAnalysisEval = null;
     if (els.liveEngineDot) els.liveEngineDot.classList.remove('hidden');
+    updateEvalDepthChip(0, true);
 
     state.enginePool.analyzeLive(
       fen,
       {
         depth: liveDepth,
+        depthUnit: 'moves',
         multiPv: state.settings.multiPv || 3,
-        maxTimeMs: unlimited ? 300000 : Math.max(state.settings.maxTimeMs || 5000, liveDepth * 550)
+        maxTimeMs: unlimited ? 300000 : Math.max(state.settings.maxTimeMs || 12000, liveDepth * 2400)
       },
       (evalRes, isDone) => {
         if (!shouldStreamLiveEvalForCurrentView() || getDisplayedFen() !== fen) return;
@@ -1624,12 +2058,13 @@
         if (els.engineStatusPill && state.enginePool) {
           els.engineStatusPill.textContent = state.enginePool.engineLabel;
         }
+        const dm = toDisplayMoveDepth(evalRes, 0);
         updateEvalBar(evalRes.cp, evalRes.mate, evalRes.wdl, {
-          depth: evalRes.depth,
-          thinking: !isDone,
-          gpuEval: evalRes.gpuEval
+          depth: dm.moves,
+          plies: dm.plies,
+          thinking: !isDone
         });
-        renderEngineLines(evalRes.pvLines, evalRes.depth, fen);
+        renderEngineLines(evalRes.pvLines, dm.moves, fen, dm);
         renderBoard();
       }
     );
@@ -1842,10 +2277,11 @@
       const curEval = activeAnalyzed
         ? activeAnalyzed.evalAfter
         : state.reviewReport.startEval || { cp: 20, mate: null, wdl: null, pvLines: [] };
+      const curDm = toDisplayMoveDepth(curEval, state.settings.depth || 8);
       updateEvalBar(curEval.cp, curEval.mate, curEval.wdl, {
-        depth: curEval.depth || state.reviewReport.analysisDepth || state.settings.depth,
-        thinking: false,
-        gpuEval: curEval.gpuEval
+        depth: curDm.moves,
+        plies: curDm.plies,
+        thinking: false
       });
       const userAcc = state.isFlipped ? state.reviewReport.summary.accuracy.b : state.reviewReport.summary.accuracy.w;
       setCoachMood(userAcc >= 82 ? 'positive' : 'neutral');
@@ -1855,13 +2291,14 @@
       els.coachText.textContent = buildOverviewCoachSummaryText();
       els.btnFollowUp.disabled = true;
       els.btnRetryMove.disabled = true;
-      renderEngineLines(curEval.pvLines || [], curEval.depth || state.settings.depth, curFen);
+      renderEngineLines(curEval.pvLines || [], curDm.moves, curFen, curDm);
     } else if (state.currentPly === 0) {
       const startEval = state.reviewReport?.startEval || { cp: 20, mate: null, wdl: null, pvLines: [] };
+      const startDm = toDisplayMoveDepth(startEval, state.settings.depth || 8);
       updateEvalBar(startEval.cp, startEval.mate, startEval.wdl, {
-        depth: startEval.depth || state.settings.depth,
-        thinking: state.isAnalyzing,
-        gpuEval: startEval.gpuEval
+        depth: startDm.moves,
+        plies: startDm.plies,
+        thinking: state.isAnalyzing
       });
       setCoachMood('neutral');
       els.coachBadgeIcon.innerHTML = '';
@@ -1875,13 +2312,14 @@
       els.btnFollowUp.disabled = true;
       els.btnRetryMove.disabled = true;
       if (state.activeTab !== 'moves') {
-        renderEngineLines(startEval.pvLines || [], startEval.depth || state.settings.depth, curFen);
+        renderEngineLines(startEval.pvLines || [], startDm.moves, curFen, startDm);
       }
     } else if (activeAnalyzed) {
+      const activeDm = toDisplayMoveDepth(activeAnalyzed.evalAfter, state.settings.depth || 8);
       updateEvalBar(activeAnalyzed.evalAfter.cp, activeAnalyzed.evalAfter.mate, activeAnalyzed.evalAfter.wdl, {
-        depth: activeAnalyzed.evalAfter.depth || state.reviewReport?.analysisDepth || state.settings.depth,
-        thinking: false,
-        gpuEval: activeAnalyzed.evalAfter.gpuEval
+        depth: activeDm.moves,
+        plies: activeDm.plies,
+        thinking: false
       });
       const clsKey = activeAnalyzed.classification.key;
       if (['brilliant', 'great', 'best'].includes(clsKey)) setCoachMood('positive');
@@ -1897,7 +2335,7 @@
       els.btnRetryMove.disabled = !['inaccuracy', 'mistake', 'miss', 'blunder'].includes(clsKey);
 
       if (state.activeTab !== 'moves') {
-        renderEngineLines(activeAnalyzed.evalAfter.pvLines || [], activeAnalyzed.evalAfter.depth, curFen);
+        renderEngineLines(activeAnalyzed.evalAfter.pvLines || [], activeDm.moves, curFen, activeDm);
       }
     } else {
       const rawMove = state.parsedGame.moves[state.currentPly - 1];
@@ -1910,6 +2348,13 @@
         : 'Click Run Game Review to grade moves.';
       els.btnFollowUp.disabled = true;
       els.btnRetryMove.disabled = true;
+    }
+
+    if (els.btnPlayVsEngine) {
+      els.btnPlayVsEngine.disabled = !state.parsedGame || state.isAnalyzing;
+    }
+    if (els.btnAnalysisPlayVsEngine) {
+      els.btnAnalysisPlayVsEngine.disabled = !state.parsedGame || state.isAnalyzing;
     }
 
     if (!state.variationFen && shouldStreamLiveEvalForCurrentView()) {
@@ -2195,6 +2640,7 @@
     if (!state.parsedGame) return;
     stopFollowUp();
     clearUserDrawings();
+    if (state.playEngineActive) exitPlayEngineMode(true);
     if (state.retryMode) exitRetryMode();
     if (state.variationFen) {
       state.variationFen = null;
@@ -2312,20 +2758,15 @@
       els.preBlackAvatar.classList.toggle('overview-avatar-winner', res === '0-1');
     }
     if (els.preEngineTitle) {
-      const hw = state.enginePool?.getHardwareSummary?.();
-      els.preEngineTitle.textContent =
-        state.settings.useGpu !== false
-          ? (hw?.webgpuActive ? 'Stockfish 19 + WebGPU' : (hw?.webgl2Active ? 'Stockfish 19 + WebGL2 GPU' : 'Stockfish 19 + Neural GPU'))
-          : 'Stockfish 19 Lite';
+      els.preEngineTitle.textContent = state.enginePool?.engineLabel || 'Stockfish 19 Lite';
     }
     if (els.preEngineMeta) {
       const d = state.settings.depth || 16;
       const tCount =
         state.settings.workers === 'auto' || !state.settings.workers
-          ? getRecommendedWorkerCount(state.settings.useGpu !== false)
+          ? getRecommendedWorkerCount()
           : state.settings.workers;
-      const gpuTag = state.settings.useGpu !== false ? ' + GPU' : '';
-      els.preEngineMeta.textContent = `Depth ${d} · ${tCount} CPU${gpuTag}`;
+      els.preEngineMeta.textContent = `Depth ${d} · ${tCount} CPU`;
     }
 
     if (els.btnDrillMistakes) els.btnDrillMistakes.classList.add('hidden');
@@ -2333,12 +2774,12 @@
   }
 
   function computeReportCacheKey(payload, parsed) {
-    if (payload?.gameSignature) return `${payload.gameSignature}|v2.1`;
+    if (payload?.gameSignature) return `${payload.gameSignature}|v2.3`;
     if (!parsed?.moves?.length) return '';
     const w = parsed.headers?.White || payload?.players?.white?.username || 'W';
     const b = parsed.headers?.Black || payload?.players?.black?.username || 'B';
     const sample = parsed.moves.slice(0, 12).map((m) => m.san).join('');
-    return `${w}_${b}_${parsed.moves.length}_${sample}_${parsed.result || '*'}|v2.1`;
+    return `${w}_${b}_${parsed.moves.length}_${sample}_${parsed.result || '*'}|v2.3`;
   }
 
   async function loadCachedReport(cacheKey, expectedPlyCount) {
@@ -2438,35 +2879,29 @@
       els.engineStatusPill.textContent = state.enginePool.engineLabel;
 
       const report = await analyzeFullGame(state.parsedGame, state.enginePool, {
-        depth: state.settings.depth || 16,
+        depth: state.settings.depth || 8,
+        depthUnit: 'moves',
         multiPv: state.settings.multiPv || 3,
         maxTimeMs: state.settings.maxTimeMs || 6500,
         onProgress: (done, total, meta) => {
           if (runId !== state.analysisRunId) return;
-          if (meta?.phase === 'gpu') {
-            els.progressFill.style.width = '10%';
-            els.progressPct.textContent = '10%';
-            els.progressLabel.textContent = 'WebGPU subtree pre-search...';
-            return;
-          }
           const isVerify = meta?.phase === 'verify';
           const ratio = done / Math.max(1, total);
           const pct = isVerify
             ? Math.min(99, Math.round(78 + ratio * 22))
-            : Math.min(78, Math.round(10 + ratio * 68));
+            : Math.min(78, Math.round(8 + ratio * 70));
           els.progressFill.style.width = `${pct}%`;
           els.progressPct.textContent = `${pct}%`;
-          const gpuCount = meta?.gpuPositions ? ` (${Math.max(1, Math.round(meta.gpuPositions / 1000))}k GPU)` : '';
-          const hwTxt = meta?.gpuActive ? ` · CPU+GPU${gpuCount}` : '';
+          const plyHint = meta?.plyDepth ? ` · ${meta.plyDepth}p` : '';
           els.progressLabel.textContent = isVerify
-            ? `Verifying key moves (${done}/${total} · D${meta.depth})${hwTxt}`
-            : `Analyzing (${done}/${total} · D${meta?.depth || state.settings.depth})${hwTxt}`;
+            ? `Verifying key moves (${done}/${total} · d${meta.depth}${plyHint})`
+            : `Analyzing (${done}/${total} · d${meta?.depth || state.settings.depth}${plyHint})`;
         }
       });
 
       if (runId !== state.analysisRunId) return;
 
-      report.analysisDepth = state.settings.depth || 16;
+      report.analysisDepth = state.settings.depth || 8;
       state.reviewReport = report;
       state.isAnalyzing = false;
       els.progressWrap.classList.add('hidden');
@@ -2518,6 +2953,7 @@
   async function loadAndAnalyzeGame(payload, options = {}) {
     const autoAnalyze = options.autoAnalyze === true;
     if (state.isAnalyzing) cancelCurrentAnalysis();
+    exitPlayEngineMode(true);
     stopLiveAnalysis();
     stopFollowUp();
     if (state.autoPlayTimer) toggleAutoPlay();
@@ -2598,14 +3034,31 @@
         (payload.gameSignature && g.gameSignature === payload.gameSignature) ||
         (payload.pgn && g.pgn === payload.pgn)
     );
+    const cachedMeta = {
+      cachedAccuracy: { w: summary.accuracy.w, b: summary.accuracy.b },
+      cachedRating: { w: summary.estimatedRating.w, b: summary.estimatedRating.b },
+      cachedOpening: summary.opening?.name || ''
+    };
     if (idx >= 0) {
       list[idx] = {
         ...list[idx],
-        cachedAccuracy: { w: summary.accuracy.w, b: summary.accuracy.b },
-        cachedRating: { w: summary.estimatedRating.w, b: summary.estimatedRating.b },
-        cachedOpening: summary.opening?.name || ''
+        ...cachedMeta
       };
       await storageSet({ recentGames: list });
+    } else if (payload?.pgn && payload.result && payload.result !== '*') {
+      const gameId = payload.id ? String(payload.id) : String(Date.now());
+      const entry = {
+        ...payload,
+        id: gameId,
+        savedAt: payload.savedAt || new Date().toISOString(),
+        ...cachedMeta
+      };
+      payload.id = gameId;
+      const updated = [entry, ...list].slice(0, 30);
+      await storageSet({
+        recentGames: updated,
+        [`game_${gameId}`]: entry
+      });
     }
   }
 
@@ -2630,8 +3083,7 @@
 
   function populateWorkersSelect() {
     const hw = getHardwareThreads();
-    const useGpu = document.getElementById('setting-use-gpu')?.checked ?? (state.settings.useGpu !== false);
-    const rec = getRecommendedWorkerCount(useGpu);
+    const rec = getRecommendedWorkerCount();
     const select = document.getElementById('setting-workers');
     const hint = document.getElementById('cpu-threads-hint');
     if (hint) {
@@ -2661,32 +3113,6 @@
     }
   }
 
-  function refreshGpuStatusDom() {
-    if (!state.enginePool) return;
-    const hw = state.enginePool.getHardwareSummary();
-    const gpuHint = document.getElementById('gpu-status-hint');
-    if (gpuHint) {
-      const stillBooting =
-        hw.useGpu &&
-        !hw.gpuActive &&
-        !hw.gpuLastError &&
-        ((state.enginePool.workers?.length === 0 && !state.enginePool.useFallback) ||
-          (state.enginePool.gpuEngine?.initPromise && !state.enginePool.gpuEngine?.weights));
-      gpuHint.textContent = !hw.useGpu
-        ? '(GPU Disabled)'
-        : hw.gpuActive
-          ? `(${hw.gpuLabel})`
-          : stillBooting
-            ? '(Initializing GPU...)'
-            : hw.gpuLastError
-              ? `(CPU Fallback · ${hw.gpuLastError.slice(0, 32)})`
-              : '(CPU Fallback Ready)';
-    }
-    const preTitle = document.getElementById('pre-engine-title');
-    if (preTitle) preTitle.textContent = state.enginePool.engineLabel;
-    if (els.engineStatusPill) els.engineStatusPill.textContent = state.enginePool.engineLabel;
-  }
-
   function populateSettingsForm() {
     renderThemeModalGrid();
     populateWorkersSelect();
@@ -2694,11 +3120,8 @@
       state.settings.autoOpenOnFinish === true && state.settings.userExplicitAutoOpen === true;
     document.getElementById('setting-play-sounds').checked =
       state.settings.playSounds !== false;
-    const useGpuEl = document.getElementById('setting-use-gpu');
-    if (useGpuEl) useGpuEl.checked = state.settings.useGpu !== false;
-    refreshGpuStatusDom();
-    document.getElementById('setting-depth').value = String(state.settings.depth || 16);
-    document.getElementById('setting-depth-val').textContent = String(state.settings.depth || 16);
+    document.getElementById('setting-depth').value = String(state.settings.depth || 8);
+    document.getElementById('setting-depth-val').textContent = String(state.settings.depth || 8);
     const evalDepthEl = document.getElementById('setting-eval-depth');
     if (evalDepthEl) {
       const dStr = isUnlimitedDepthOption(state.settings.evalBarDepth)
@@ -2722,7 +3145,6 @@
     const rawWorkers = document.getElementById('setting-workers').value;
     const parsedWorkers = rawWorkers === 'auto' ? 'auto' : (parseInt(rawWorkers, 10) || 'auto');
     const autoOpenChecked = document.getElementById('setting-auto-open').checked;
-    const useGpuChecked = document.getElementById('setting-use-gpu')?.checked !== false;
     const rawEvalDepth = document.getElementById('setting-eval-depth')?.value || '18';
     const parsedEvalDepth = rawEvalDepth === 'infinite' ? 'infinite' : (parseInt(rawEvalDepth, 10) || 18);
 
@@ -2731,9 +3153,9 @@
       autoOpenOnFinish: autoOpenChecked,
       userExplicitAutoOpen: autoOpenChecked,
       playSounds: document.getElementById('setting-play-sounds').checked,
-      useGpu: useGpuChecked,
-      depth: parseInt(document.getElementById('setting-depth').value, 10) || 16,
+      depth: parseInt(document.getElementById('setting-depth').value, 10) || 8,
       evalBarDepth: parsedEvalDepth,
+      depthUnit: 'moves',
       workers: parsedWorkers,
       multiPv: parseInt(document.getElementById('setting-multipv').value, 10) || 3,
       maxTimeMs: parseInt(document.getElementById('setting-max-time').value, 10) || 5000,
@@ -2744,7 +3166,6 @@
     soundManager.setEnabled(state.settings.playSounds !== false);
     updateSoundNavButton();
     if (state.enginePool) {
-      state.enginePool.setUseGpu(state.settings.useGpu !== false);
       state.enginePool.setPoolSize(state.settings.workers);
       if (els.engineStatusPill) els.engineStatusPill.textContent = state.enginePool.engineLabel;
     }
@@ -2766,19 +3187,99 @@
     }
   }
 
-  async function populateRecentGames(filterText = '') {
+  function openExternalUrlInTab(url) {
+    if (!url || !/^https:\/\//i.test(url)) return;
+    try {
+      if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
+        chrome.tabs.create({ url, active: true });
+        return;
+      }
+    } catch {}
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  async function openGameInLichess(pgnText, statusCallback = null) {
+    const cleanPgn = String(pgnText || '').trim();
+    if (!cleanPgn) {
+      if (statusCallback) statusCallback('No PGN available to export.');
+      return;
+    }
+    try {
+      const res = await fetch('https://lichess.org/api/import', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'application/json'
+        },
+        body: `pgn=${encodeURIComponent(cleanPgn)}`
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data?.url === 'string' && /^https:\/\/lichess\.org\//i.test(data.url)) {
+          openExternalUrlInTab(data.url);
+          if (statusCallback) statusCallback('Opened in Lichess Analysis!');
+          return;
+        }
+      }
+    } catch {}
+
+    try {
+      await navigator.clipboard.writeText(cleanPgn);
+    } catch {}
+    openExternalUrlInTab('https://lichess.org/paste');
+    if (statusCallback) statusCallback('Copied PGN — paste directly on Lichess!');
+  }
+
+  function switchLoadModalTab(tabKey) {
+    state.loadModalTab = tabKey === 'import' ? 'import' : 'recent';
+    document.querySelectorAll('.load-tab-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.loadTab === state.loadModalTab);
+    });
+    const recentPanel = document.getElementById('load-panel-recent');
+    const importPanel = document.getElementById('load-panel-import');
+    if (recentPanel) recentPanel.classList.toggle('hidden', state.loadModalTab !== 'recent');
+    if (importPanel) importPanel.classList.toggle('hidden', state.loadModalTab !== 'import');
+  }
+
+  function getRecentOutcomeForUser(g) {
+    const res = String(g?.result || '').trim();
+    if (res === '1/2-1/2' || res === '½-½') return 'draw';
+    const userIsBlack = g?.orientation === 'black';
+    if (res === '1-0') return userIsBlack ? 'loss' : 'win';
+    if (res === '0-1') return userIsBlack ? 'win' : 'loss';
+    return 'other';
+  }
+
+  function formatRecentRelativeTime(iso) {
+    if (!iso) return 'Saved game';
+    const ms = Date.now() - new Date(iso).getTime();
+    if (!Number.isFinite(ms) || ms < 0) return 'Saved game';
+    const mins = Math.floor(ms / 60000);
+    if (mins < 2) return 'Just now';
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs}h ago`;
+    const days = Math.floor(hrs / 24);
+    if (days < 7) return `${days}d ago`;
+    return new Date(iso).toLocaleDateString();
+  }
+
+  async function populateRecentGames(filterText = '', filterMode = state.recentFilter || 'all') {
+    state.recentFilter = filterMode || 'all';
     const data = await storageGet(['recentGames']);
     const allList = Array.isArray(data.recentGames) ? data.recentGames : [];
     const wrap = document.getElementById('recent-games-wrap');
     const container = document.getElementById('recent-games-list');
     const statsBar = document.getElementById('recent-stats-bar');
-    if (allList.length === 0) {
-      wrap.classList.add('hidden');
-      return;
-    }
-    wrap.classList.remove('hidden');
+    const emptyState = document.getElementById('recent-empty-state');
+    const clearBtn = document.getElementById('btn-clear-recent');
+    if (wrap) wrap.classList.remove('hidden');
+    if (clearBtn) clearBtn.classList.toggle('hidden', allList.length === 0);
 
-    // Compute average reviewed accuracy across stored games
+    document.querySelectorAll('.recent-filter-pill').forEach((pill) => {
+      pill.classList.toggle('active', pill.dataset.recentFilter === state.recentFilter);
+    });
+
     if (statsBar) {
       const reviewed = allList.filter((g) => g.cachedAccuracy);
       if (reviewed.length > 0) {
@@ -2794,20 +3295,38 @@
     }
 
     const q = (filterText || '').trim().toLowerCase();
-    const filtered = q
-      ? allList.filter((g) => {
-          const w = (g.players?.white?.username || '').toLowerCase();
-          const b = (g.players?.black?.username || '').toLowerCase();
-          const r = (g.result || '').toLowerCase();
-          const o = (g.cachedOpening || '').toLowerCase();
-          return w.includes(q) || b.includes(q) || r.includes(q) || o.includes(q);
-        })
-      : allList;
+    const filtered = allList.filter((g) => {
+      if (state.recentFilter === 'reviewed' && !g.cachedAccuracy) return false;
+      const outcome = getRecentOutcomeForUser(g);
+      if (state.recentFilter === 'wins' && outcome !== 'win') return false;
+      if (state.recentFilter === 'losses' && outcome !== 'loss') return false;
+      if (state.recentFilter === 'draws' && outcome !== 'draw') return false;
+      if (!q) return true;
+      const w = (g.players?.white?.username || '').toLowerCase();
+      const b = (g.players?.black?.username || '').toLowerCase();
+      const r = (g.result || '').toLowerCase();
+      const o = (g.cachedOpening || '').toLowerCase();
+      return w.includes(q) || b.includes(q) || r.includes(q) || o.includes(q);
+    });
 
     container.innerHTML = '';
-    for (const g of filtered.slice(0, 10)) {
+    if (emptyState) {
+      emptyState.classList.toggle('hidden', filtered.length > 0);
+      emptyState.textContent =
+        allList.length === 0
+          ? 'No saved games yet. Finish a game on Chess.com or paste a PGN in Import!'
+          : 'No saved games match the current filter.';
+    }
+
+    for (const g of filtered.slice(0, 30)) {
       const w = g.players?.white?.username || 'White';
       const b = g.players?.black?.username || 'Black';
+      const wElo = g.players?.white?.rating ? ` (${g.players.white.rating})` : '';
+      const bElo = g.players?.black?.rating ? ` (${g.players.black.rating})` : '';
+      const outcome = getRecentOutcomeForUser(g);
+      const outcomeCls =
+        outcome === 'win' ? 'is-win' : outcome === 'loss' ? 'is-loss' : outcome === 'draw' ? 'is-draw' : '';
+
       const row = document.createElement('div');
       row.className = 'recent-game-row';
 
@@ -2816,11 +3335,31 @@
       btn.className = 'sample-btn';
       const accHtml = g.cachedAccuracy
         ? `<span class="recent-acc-row"><span class="recent-acc-pill">${g.cachedAccuracy.w.toFixed(1)}% vs ${g.cachedAccuracy.b.toFixed(1)}%</span>${g.cachedOpening ? `<span>${escapeHtml(g.cachedOpening)}</span>` : ''}</span>`
-        : '';
-      btn.innerHTML = `<strong>${escapeHtml(w)} vs ${escapeHtml(b)} (${escapeHtml(g.result || '*')})</strong>${accHtml}<span>${g.savedAt ? escapeHtml(new Date(g.savedAt).toLocaleString()) : 'Saved game'}</span>`;
+        : g.cachedOpening
+          ? `<span class="recent-acc-row"><span>${escapeHtml(g.cachedOpening)}</span></span>`
+          : '';
+      btn.innerHTML = `<span class="recent-title-line"><span class="recent-result-pill ${outcomeCls}">${escapeHtml(g.result || '*')}</span><strong>${escapeHtml(w)}${escapeHtml(wElo)} vs ${escapeHtml(b)}${escapeHtml(bElo)}</strong></span>${accHtml}<span>${escapeHtml(formatRecentRelativeTime(g.savedAt))}</span>`;
       btn.addEventListener('click', () => {
         closeModal('modal-load');
         loadAndAnalyzeGame(g);
+      });
+
+      const liBtn = document.createElement('button');
+      liBtn.type = 'button';
+      liBtn.className = 'recent-lichess-btn';
+      liBtn.title = 'Open game in Lichess Analysis';
+      liBtn.textContent = 'Lichess';
+      liBtn.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        if (liBtn.disabled) return;
+        liBtn.disabled = true;
+        liBtn.textContent = '…';
+        try {
+          await openGameInLichess(g.pgn);
+        } finally {
+          liBtn.disabled = false;
+          liBtn.textContent = 'Lichess';
+        }
       });
 
       const delBtn = document.createElement('button');
@@ -2832,13 +3371,16 @@
         ev.stopPropagation();
         const updated = allList.filter((item) => item.id !== g.id);
         await storageSet({ recentGames: updated });
-        populateRecentGames(document.getElementById('recent-search-input')?.value || '');
+        if (g.id) await storageRemoveKeys([`game_${g.id}`]);
+        populateRecentGames(document.getElementById('recent-search-input')?.value || '', state.recentFilter);
       });
 
       row.appendChild(btn);
+      row.appendChild(liBtn);
       row.appendChild(delBtn);
       container.appendChild(row);
     }
+    return allList.length;
   }
 
   function openExportModal() {
@@ -3276,11 +3818,14 @@
           const raw = btn.dataset.depth;
           const nextD = raw === 'infinite' ? 'infinite' : (parseInt(raw, 10) || 18);
           state.settings.evalBarDepth = nextD;
+          state.settings.depthUnit = 'moves';
           state.evalBarManualLive = true;
           els.evalDepthMenu.classList.add('hidden');
           syncEvalDepthMenuActive();
+          updateEvalDepthChip(0, true);
           await storageSet({ reviewSettings: state.settings });
           state.liveAnalysisFen = null;
+          state.liveAnalysisEval = null;
           if (state.variationFen) {
             updateCurrentMovePanel();
             triggerLiveAnalysisIfNeeded(state.variationFen);
@@ -3289,9 +3834,22 @@
               setReviewSubView('move-by-move');
             }
             updateCurrentMovePanel();
+            triggerLiveAnalysisIfNeeded(getDisplayedFen());
           }
         });
       });
+      if (els.evalBestMoveToggle) {
+        els.evalBestMoveToggle.addEventListener('click', async (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const nextVal = state.settings.showBestMove === false;
+          state.settings.showBestMove = nextVal;
+          syncEvalDepthMenuActive();
+          if (els.evalDepthMenu) els.evalDepthMenu.classList.add('hidden');
+          renderBoard();
+          await storageSet({ reviewSettings: state.settings });
+        });
+      }
     }
     document.addEventListener('click', (ev) => {
       if (els.evalDepthMenu && !els.evalDepthMenu.classList.contains('hidden')) {
@@ -3320,8 +3878,46 @@
 
     const btnShareSummary = document.getElementById('btn-share-summary-img');
     if (btnShareSummary) btnShareSummary.addEventListener('click', exportSummaryCardPng);
+    const btnOverviewLichess = document.getElementById('btn-overview-lichess');
+    if (btnOverviewLichess) {
+      btnOverviewLichess.addEventListener('click', async () => {
+        if (btnOverviewLichess.disabled) return;
+        const label = document.getElementById('btn-overview-lichess-label');
+        const pgnText = state.reviewReport
+          ? exportAnnotatedPgn(state.reviewReport, state.rawPayload?.players || {})
+          : (state.rawPayload?.pgn || '');
+        if (!pgnText) return;
+        btnOverviewLichess.disabled = true;
+        if (label) label.textContent = 'Opening...';
+        try {
+          await openGameInLichess(pgnText, (msg) => {
+            if (label) {
+              label.textContent = msg.includes('Copied') ? 'Copied!' : 'Opened!';
+              setTimeout(() => { label.textContent = 'Lichess'; }, 2200);
+            }
+          });
+        } finally {
+          btnOverviewLichess.disabled = false;
+        }
+      });
+    }
     const btnDownloadSummaryPng = document.getElementById('btn-download-summary-png');
     if (btnDownloadSummaryPng) btnDownloadSummaryPng.addEventListener('click', exportSummaryCardPng);
+    const btnOpenLichess = document.getElementById('btn-open-lichess');
+    if (btnOpenLichess) {
+      btnOpenLichess.addEventListener('click', async () => {
+        if (btnOpenLichess.disabled) return;
+        const pgnText =
+          document.getElementById('export-pgn-preview')?.value ||
+          (state.reviewReport ? exportAnnotatedPgn(state.reviewReport, state.rawPayload?.players || {}) : state.rawPayload?.pgn || '');
+        btnOpenLichess.disabled = true;
+        try {
+          await openGameInLichess(pgnText, showExportStatus);
+        } finally {
+          btnOpenLichess.disabled = false;
+        }
+      });
+    }
     const btnRerunReview = document.getElementById('btn-rerun-review');
     if (btnRerunReview) {
       btnRerunReview.addEventListener('click', () => {
@@ -3347,13 +3943,63 @@
       }
     });
 
-    const openLoadGamesModal = () => {
-      populateRecentGames();
+    const openLoadGamesModal = async (forceTab = null) => {
+      state.clearRecentArmedUntil = 0;
+      const clearBtnEl = document.getElementById('btn-clear-recent');
+      if (clearBtnEl) {
+        clearBtnEl.textContent = 'Clear All';
+        clearBtnEl.classList.remove('is-confirm');
+      }
+      const searchVal = document.getElementById('recent-search-input')?.value || '';
+      const count = await populateRecentGames(searchVal, state.recentFilter || 'all');
+      const targetTab = forceTab || (count > 0 ? 'recent' : 'import');
+      switchLoadModalTab(targetTab);
       openModal('modal-load');
     };
-    document.getElementById('nav-load-btn').addEventListener('click', openLoadGamesModal);
-    document.getElementById('btn-bottom-new').addEventListener('click', openLoadGamesModal);
-    document.getElementById('btn-edit-pgn').addEventListener('click', openLoadGamesModal);
+    document.getElementById('nav-load-btn').addEventListener('click', () => void openLoadGamesModal());
+    document.getElementById('btn-bottom-new').addEventListener('click', () => void openLoadGamesModal());
+    document.getElementById('btn-edit-pgn').addEventListener('click', () => void openLoadGamesModal('import'));
+    const btnHeaderLibrary = document.getElementById('btn-header-library');
+    if (btnHeaderLibrary) btnHeaderLibrary.addEventListener('click', () => void openLoadGamesModal('recent'));
+    const btnPreLibrary = document.getElementById('btn-pre-library');
+    if (btnPreLibrary) btnPreLibrary.addEventListener('click', () => void openLoadGamesModal('recent'));
+
+    document.querySelectorAll('.load-tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => switchLoadModalTab(btn.dataset.loadTab));
+    });
+    document.querySelectorAll('.recent-filter-pill').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        const searchVal = document.getElementById('recent-search-input')?.value || '';
+        void populateRecentGames(searchVal, pill.dataset.recentFilter || 'all');
+      });
+    });
+    const btnClearRecent = document.getElementById('btn-clear-recent');
+    if (btnClearRecent) {
+      btnClearRecent.addEventListener('click', async () => {
+        const now = Date.now();
+        if (now > state.clearRecentArmedUntil) {
+          state.clearRecentArmedUntil = now + 4000;
+          btnClearRecent.textContent = 'Confirm Clear?';
+          btnClearRecent.classList.add('is-confirm');
+          setTimeout(() => {
+            if (Date.now() >= state.clearRecentArmedUntil) {
+              btnClearRecent.textContent = 'Clear All';
+              btnClearRecent.classList.remove('is-confirm');
+            }
+          }, 4100);
+          return;
+        }
+        state.clearRecentArmedUntil = 0;
+        btnClearRecent.textContent = 'Clear All';
+        btnClearRecent.classList.remove('is-confirm');
+        const data = await storageGet(['recentGames']);
+        const list = Array.isArray(data.recentGames) ? data.recentGames : [];
+        const keysToRemove = list.map((g) => g?.id && `game_${g.id}`).filter(Boolean);
+        await storageSet({ recentGames: [] });
+        await storageRemoveKeys(keysToRemove);
+        void populateRecentGames('', state.recentFilter);
+      });
+    }
 
     document.getElementById('nav-flip-btn').addEventListener('click', () => {
       state.isFlipped = !state.isFlipped;
@@ -3426,7 +4072,7 @@
 
     const recentSearch = document.getElementById('recent-search-input');
     if (recentSearch) {
-      recentSearch.addEventListener('input', (e) => populateRecentGames(e.target.value));
+      recentSearch.addEventListener('input', (e) => populateRecentGames(e.target.value, state.recentFilter));
     }
 
     // Eval / Move-Time Graph Mode Toggle
@@ -3491,6 +4137,20 @@
     document.getElementById('btn-exit-retry').addEventListener('click', exitRetryMode);
     document.getElementById('btn-back-to-game').addEventListener('click', exitVariationMode);
     document.getElementById('btn-cancel-analysis').addEventListener('click', cancelCurrentAnalysis);
+
+    // Play vs Stockfish Controls
+    if (els.btnPlayVsEngine) els.btnPlayVsEngine.addEventListener('click', startPlayVsEngine);
+    if (els.btnAnalysisPlayVsEngine) els.btnAnalysisPlayVsEngine.addEventListener('click', startPlayVsEngine);
+    if (els.playEngineLevel) {
+      els.playEngineLevel.addEventListener('change', (e) => {
+        state.playEngineLevel = e.target.value || 'club';
+      });
+    }
+    if (els.btnPlayEngineUndo) els.btnPlayEngineUndo.addEventListener('click', undoPlayEngineTurn);
+    if (els.btnPlayEngineHint) els.btnPlayEngineHint.addEventListener('click', () => void requestPlayEngineHint());
+    if (els.btnPlayEngineSwap) els.btnPlayEngineSwap.addEventListener('click', swapPlayEngineSide);
+    if (els.btnPlayEngineReset) els.btnPlayEngineReset.addEventListener('click', resetPlayEngineSession);
+    if (els.btnExitPlayEngine) els.btnExitPlayEngine.addEventListener('click', () => exitPlayEngineMode(false));
 
     // Load PGN & Samples
     document.getElementById('btn-import-pgn').addEventListener('click', () => {
@@ -3594,6 +4254,9 @@
         goToNextKeyMove();
       } else if (lower === 'r' && !els.btnRetryMove.disabled) {
         els.btnRetryMove.click();
+      } else if (lower === 'p' && state.parsedGame && !state.isAnalyzing) {
+        if (state.playEngineActive) exitPlayEngineMode(false);
+        else startPlayVsEngine();
       } else if (lower === 's' && !els.btnFollowUp.disabled) {
         els.btnFollowUp.click();
       } else if (e.key === '?') {
@@ -3608,6 +4271,16 @@
           applySyncedChessComTheme(changes.lastSyncedTheme.newValue);
           renderBoard();
         }
+        if (changes.reviewSettings?.newValue) {
+          const nextSettings = changes.reviewSettings.newValue;
+          const prevShowBest = state.settings.showBestMove !== false;
+          const nextShowBest = nextSettings.showBestMove !== false;
+          if (prevShowBest !== nextShowBest) {
+            state.settings.showBestMove = nextShowBest;
+            syncEvalDepthMenuActive();
+            renderBoard();
+          }
+        }
       });
     }
   }
@@ -3616,7 +4289,11 @@
     bindEvents();
     const stored = await storageGet(['reviewSettings', 'latestGame', 'lastSyncedTheme']);
     if (stored.reviewSettings) {
-      state.settings = { ...state.settings, ...stored.reviewSettings, openMode: 'tab' };
+      state.settings = {
+        ...state.settings,
+        ...normalizeReviewSettingsDepth(stored.reviewSettings),
+        openMode: 'tab'
+      };
       if (state.settings.userExplicitAutoOpen !== true) {
         state.settings.autoOpenOnFinish = false;
       }
@@ -3634,14 +4311,14 @@
 
     state.enginePool = new EnginePool({
       stockfishPath: 'lib/stockfish-19-lite-single.js',
-      gpuWeightsPath: 'lib/gpu-nnue-weights.json',
-      useGpu: state.settings.useGpu !== false,
       workers: state.settings.workers
     });
     syncEvalDepthMenuActive();
-    updateEvalDepthChip(state.settings.depth || 16, false);
+    updateEvalDepthChip(state.settings.depth || 8, false);
     state.enginePool.init().then(() => {
-      refreshGpuStatusDom();
+      const preTitle = document.getElementById('pre-engine-title');
+      if (preTitle) preTitle.textContent = state.enginePool.engineLabel;
+      if (els.engineStatusPill) els.engineStatusPill.textContent = state.enginePool.engineLabel;
     }).catch(() => {});
 
     const params = new URLSearchParams(window.location.search);

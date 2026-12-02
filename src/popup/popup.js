@@ -1,5 +1,5 @@
 /**
- * Top-Right Browser Extension Popup for Chess.com Local Game Review (v2.1.0).
+ * Top-Right Browser Extension Popup for Chess.com Local Game Review (v2.4.0).
  * - Opens games or Free Puzzles strictly in a NEW TAB inside the active browser window.
  * - Enforces anti-cheat lock when a live Chess.com game is still in progress.
  */
@@ -16,9 +16,11 @@
   const depthSelect = document.getElementById('popup-depth');
   const evalDepthSelect = document.getElementById('popup-eval-depth');
   const workersSelect = document.getElementById('popup-workers');
-  const toggleUseGpu = document.getElementById('popup-use-gpu');
   const toggleSpectatorEval = document.getElementById('toggle-spectator-eval');
+  const toggleEvalBestMove = document.getElementById('toggle-eval-best-move');
+  const togglePlayerStats = document.getElementById('toggle-player-stats');
   const toggleFreePuzzles = document.getElementById('toggle-free-puzzles');
+  const statsIntervalSelect = document.getElementById('popup-stats-interval');
   const btnOpenPuzzles = document.getElementById('btn-open-puzzles');
 
   function showError(msg) {
@@ -26,9 +28,9 @@
     errorEl.classList.remove('hidden');
   }
 
-  function populateThreadOptions(selectedVal, useGpu = true) {
+  function populateThreadOptions(selectedVal) {
     const hw = Math.max(1, Math.min(32, Math.floor(navigator.hardwareConcurrency || 4)));
-    const rec = hw <= 2 ? hw : (useGpu ? Math.max(2, Math.min(8, Math.round(hw * 0.65))) : Math.max(2, Math.min(8, Math.ceil(hw * 0.75))));
+    const rec = hw <= 2 ? hw : Math.max(2, Math.min(8, Math.ceil(hw * 0.75)));
     const presets = new Set([1, 2, 3, 4, 6, 8, 12, 16, rec, hw]);
     const valid = Array.from(presets)
       .filter((n) => n >= 1 && n <= Math.max(16, hw))
@@ -98,39 +100,79 @@
   }
 
   async function loadQuickSettings() {
-    const stored = await chrome.storage.local.get(['reviewSettings']);
-    const s = stored.reviewSettings || {};
-    depthSelect.value = String(s.depth || 16);
-    const ebDepth = s.evalBarDepth === 'infinite' || s.evalBarDepth === 0 ? 'infinite' : String(s.evalBarDepth || 22);
-    if (evalDepthSelect) {
-      evalDepthSelect.value = Array.from(evalDepthSelect.options).some((o) => o.value === ebDepth) ? ebDepth : '22';
-    }
-    populateThreadOptions(s.workers || 'auto', s.useGpu !== false);
-    if (toggleUseGpu) {
-      toggleUseGpu.checked = s.useGpu !== false;
-    }
+    const stored = await chrome.storage.local.get(['reviewSettings', 'playerStatsSettings']);
+    const rawS = stored.reviewSettings || {};
+    const ps = stored.playerStatsSettings || {};
+    const validEvalMoves = new Set([8, 12, 14, 18]);
+    const migratedDepth = rawS.depthUnit === 'moves'
+      ? Math.max(4, Math.min(20, parseInt(rawS.depth, 10) || 8))
+      : Math.max(6, Math.min(18, Math.round((parseInt(rawS.depth, 10) || 16) / 2)));
+    const isInfEb = rawS.evalBarDepth === 'infinite' || rawS.evalBarDepth === 'unlimited' || rawS.evalBarDepth === 0;
+    const parsedEb = parseInt(rawS.evalBarDepth, 10);
+    const migratedEb = isInfEb
+      ? 'infinite'
+      : (rawS.depthUnit === 'moves' && validEvalMoves.has(parsedEb) ? parsedEb : 18);
+    const s = { ...rawS, depth: migratedDepth, evalBarDepth: migratedEb, depthUnit: 'moves' };
 
-    // Both feature toggles default to ON unless explicitly set false
+    depthSelect.value = Array.from(depthSelect.options).some((o) => o.value === String(s.depth))
+      ? String(s.depth)
+      : '8';
+    const ebDepth = s.evalBarDepth === 'infinite' ? 'infinite' : String(s.evalBarDepth || 18);
+    if (evalDepthSelect) {
+      evalDepthSelect.value = Array.from(evalDepthSelect.options).some((o) => o.value === ebDepth) ? ebDepth : '18';
+    }
+    populateThreadOptions(s.workers || 'auto');
+
+    // Feature toggles default to ON unless explicitly set false
     toggleSpectatorEval.checked = s.spectatorEvalBar !== false;
+    if (toggleEvalBestMove) {
+      toggleEvalBestMove.checked = s.spectatorShowBestMove !== false && s.showBestMove !== false;
+    }
+    const playerStatsOn = ps.enabled !== false && s.playerStatsEnabled !== false;
+    if (togglePlayerStats) {
+      togglePlayerStats.checked = playerStatsOn;
+    }
+    if (statsIntervalSelect) {
+      const iv = typeof ps.timeInterval === 'string' ? ps.timeInterval : 'last 12 hours';
+      statsIntervalSelect.value = Array.from(statsIntervalSelect.options).some((o) => o.value === iv)
+        ? iv
+        : 'last 12 hours';
+      statsIntervalSelect.disabled = !playerStatsOn;
+    }
     toggleFreePuzzles.checked = s.puzzlesEnabled !== false;
     syncPuzzlesButtonVisibility();
 
     const persistQuick = async () => {
       syncPuzzlesButtonVisibility();
-      const cur = (await chrome.storage.local.get(['reviewSettings'])).reviewSettings || {};
+      const latest = await chrome.storage.local.get(['reviewSettings', 'playerStatsSettings']);
+      const cur = latest.reviewSettings || {};
+      const curPs = latest.playerStatsSettings || {};
       const wVal = workersSelect.value === 'auto' ? 'auto' : (parseInt(workersSelect.value, 10) || 'auto');
-      const rawEb = evalDepthSelect ? evalDepthSelect.value : '22';
-      const nextEbDepth = rawEb === 'infinite' ? 'infinite' : (parseInt(rawEb, 10) || 22);
+      const rawEb = evalDepthSelect ? evalDepthSelect.value : '18';
+      const nextEbDepth = rawEb === 'infinite' ? 'infinite' : (parseInt(rawEb, 10) || 18);
+      const bestMoveEnabled = toggleEvalBestMove ? Boolean(toggleEvalBestMove.checked) : true;
+      const statsEnabled = togglePlayerStats ? Boolean(togglePlayerStats.checked) : true;
+      if (statsIntervalSelect) {
+        statsIntervalSelect.disabled = !statsEnabled;
+      }
       await chrome.storage.local.set({
         reviewSettings: {
           ...cur,
-          depth: parseInt(depthSelect.value, 10) || 16,
+          depth: parseInt(depthSelect.value, 10) || 8,
           evalBarDepth: nextEbDepth,
+          depthUnit: 'moves',
           workers: wVal,
-          useGpu: toggleUseGpu ? Boolean(toggleUseGpu.checked) : true,
           spectatorEvalBar: Boolean(toggleSpectatorEval.checked),
+          spectatorShowBestMove: bestMoveEnabled,
+          showBestMove: bestMoveEnabled,
+          playerStatsEnabled: statsEnabled,
           puzzlesEnabled: Boolean(toggleFreePuzzles.checked),
           openMode: 'tab'
+        },
+        playerStatsSettings: {
+          ...curPs,
+          enabled: statsEnabled,
+          timeInterval: statsIntervalSelect ? statsIntervalSelect.value : (curPs.timeInterval || 'last 12 hours')
         }
       });
     };
@@ -138,13 +180,10 @@
     depthSelect.addEventListener('change', persistQuick);
     if (evalDepthSelect) evalDepthSelect.addEventListener('change', persistQuick);
     workersSelect.addEventListener('change', persistQuick);
-    if (toggleUseGpu) {
-      toggleUseGpu.addEventListener('change', () => {
-        populateThreadOptions(workersSelect.value, toggleUseGpu.checked);
-        persistQuick();
-      });
-    }
     toggleSpectatorEval.addEventListener('change', persistQuick);
+    if (toggleEvalBestMove) toggleEvalBestMove.addEventListener('change', persistQuick);
+    if (togglePlayerStats) togglePlayerStats.addEventListener('change', persistQuick);
+    if (statsIntervalSelect) statsIntervalSelect.addEventListener('change', persistQuick);
     toggleFreePuzzles.addEventListener('change', persistQuick);
   }
 
@@ -222,7 +261,11 @@
 
     statusCard.className = 'status-card';
     statusTitle.textContent = 'No Finished Game';
-    statusSubtitle.textContent = res?.error || 'Open a finished game or paste a PGN.';
+    const specHint =
+      res?.spectatorReason && res.spectatorReason !== 'Route does not use spectator eval bar.'
+        ? `Eval bar: ${res.spectatorReason}`
+        : null;
+    statusSubtitle.textContent = specHint || res?.error || 'Open a finished game or paste a PGN.';
     studioActions.classList.remove('hidden');
   }
 
@@ -244,6 +287,7 @@
     const vEl = document.getElementById('ext-version-pill');
     if (manifest?.version && vEl) vEl.textContent = `v${manifest.version}`;
 
-    await Promise.all([loadQuickSettings(), inspectCurrentChessComTab()]);
+    await loadQuickSettings();
+    await inspectCurrentChessComTab();
   });
 })();

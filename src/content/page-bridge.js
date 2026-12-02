@@ -1,5 +1,5 @@
 /**
- * Read-Only MAIN World Bridge for Chess.com Local Game Review (v2.1.0).
+ * Read-Only MAIN World Bridge for Chess.com Local Game Review (v2.2.0).
  * Reads finished game PGN, TCN move list, headers, orientation, live FEN,
  * spectator/player status (`playingAs`, `gameMode`, `loggedInUser`),
  * and Chess.com's exact themeAssets directly from `<wc-chess-board>.game` and `:root`.
@@ -86,15 +86,23 @@
       const candidates = [
         window.context?.user?.username,
         window.chesscom?.user?.username,
+        window.chesscom?.context?.user?.username,
+        window.chesscom?.features?.username,
+        window.chesscom?.navigation?.user?.username,
         window.ChessCom?.user?.username,
-        window.__INITIAL_STATE__?.user?.username
+        window.__CHESSCOM__?.user?.username,
+        window.__INITIAL_STATE__?.user?.username,
+        window.__NUXT__?.state?.user?.username,
+        window.user?.username,
+        window.app?.user?.username,
+        document.querySelector('meta[name="username"]')?.getAttribute('content')
       ];
       for (const c of candidates) {
         if (typeof c === 'string' && c.trim()) return c.trim();
       }
 
       const domUserEl = document.querySelector(
-        '[data-user-activity-key][data-username], #sb [data-username], #sb a.nav-link-component[href*="/member/"], #sb a[href*="chess.com/member/"], .nav-user-popover a[href*="/member/"]'
+        '[data-user-activity-key][data-username], #notifications-request[data-username], #sb [data-username], #sb a.nav-link-component[href*="/member/"], #sb a[href*="chess.com/member/"], .nav-menu-area a[href*="/member/"], a[data-nav-link="profile"][href*="/member/"], [data-test-element="sidebar-profile-link"][href*="/member/"], a[data-test-element="user-profile-link"][href*="/member/"], .nav-action-user a[href*="/member/"], .nav-user-popover a[href*="/member/"], [data-test-element="user-popover-username"], .nav-user-component [data-username], header a[href*="/member/"]'
       );
       if (domUserEl) {
         const attrName = domUserEl.getAttribute('data-username');
@@ -102,6 +110,10 @@
         const href = domUserEl.getAttribute('href') || '';
         const m = href.match(/\/member\/([^/?#]+)/i);
         if (m && m[1]) return decodeURIComponent(m[1]).trim();
+        if (domUserEl.getAttribute('data-test-element') === 'user-popover-username') {
+          const textName = (domUserEl.textContent || '').trim();
+          if (textName) return textName;
+        }
       }
     } catch {}
     return null;
@@ -275,7 +287,10 @@
       if (typeof game.getMode === 'function') {
         const m = game.getMode();
         if (m !== undefined && m !== null) {
-          gameMode = typeof m === 'string' ? m : (m.name || null);
+          gameMode = typeof m === 'string' ? m : (m.name || m.mode || m.type || m.id || null);
+          if (!gameMode && typeof m === 'object' && (m.isSpectating || m.watching)) {
+            gameMode = 'spectating';
+          }
         }
       }
     } catch {}
@@ -335,6 +350,7 @@
     } catch {}
 
     let isFlipped = false;
+    let isReadOnly = false;
     let gameOptions = null;
     try {
       const opts = typeof game.getOptions === 'function' ? game.getOptions() : null;
@@ -347,9 +363,30 @@
         if (playingAs === null && opts.playingAs !== undefined) {
           playingAs = opts.playingAs;
         }
-        if (!gameMode && typeof opts.gameMode === 'string') {
-          gameMode = opts.gameMode;
+        if (!gameMode) {
+          const optMode = typeof opts.mode === 'string' ? opts.mode : opts.gameMode;
+          if (typeof optMode === 'string' && optMode.trim()) {
+            gameMode = optMode.trim();
+          }
         }
+        if (
+          opts.isReadOnly === true ||
+          opts.readOnly === true ||
+          opts.interactionMode === 'view' ||
+          opts.canMove === false ||
+          opts.allowDragging === false ||
+          opts.canDrag === false ||
+          opts.editable === false ||
+          opts.isEditable === false ||
+          opts.isSpectator === true ||
+          playingAs === 0 ||
+          ('playingAs' in opts && opts.playingAs === null)
+        ) {
+          isReadOnly = true;
+        }
+      }
+      if (!isReadOnly && typeof game.isReadOnly === 'function') {
+        isReadOnly = Boolean(game.isReadOnly());
       }
       if (opts && typeof opts.flipped === 'boolean') {
         isFlipped = opts.flipped;
@@ -385,6 +422,7 @@
       loggedInUser,
       playingAs,
       gameMode,
+      isReadOnly,
       currentFen: typeof currentFen === 'string' && currentFen.trim() ? currentFen.trim() : null,
       isGameOver: isGameOver || Boolean(rawResult) || Boolean(analysisData?.pgn),
       result: rawResult,
@@ -411,6 +449,8 @@
       detail.isGameOver ? 1 : 0,
       detail.result || '',
       detail.isFlipped ? 1 : 0,
+      detail.isReadOnly ? 1 : 0,
+      detail.gameMode || '',
       Array.isArray(detail.controllerMoves) ? detail.controllerMoves.length : 0,
       detail.loggedInUser || '',
       window.location.pathname

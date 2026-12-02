@@ -1,5 +1,5 @@
 /**
- * Hybrid CPU + WebGPU Expected Points Classifier, SEE-Verified Move Grader,
+ * Expected Points Classifier, SEE-Verified Move Grader,
  * 7-Piece Syzygy Tablebase Endgame Judge, and Calibrated CAPS2 Accuracy Engine.
  * Universal module: works in Browser global scope and Node.js.
  */
@@ -120,10 +120,10 @@
   }
 
   /**
-   * Converts a centipawn/mate/WDL (+ optional GPU neural WDL) evaluation from White's perspective
+   * Converts a centipawn/mate/WDL evaluation from White's perspective
    * into White's Expected Points [0, 1], calibrated to Chess.com's human Win% curve.
    */
-  function evalToWhiteExpectedPoints(cp, mate = null, wdl = null, gpuEval = null) {
+  function evalToWhiteExpectedPoints(cp, mate = null, wdl = null) {
     if (mate !== null && mate !== undefined) {
       if (mate > 0) return 1.0;
       if (mate < 0) return 0.0;
@@ -146,22 +146,14 @@
       }
     }
 
-    if (
-      gpuEval &&
-      typeof gpuEval.whiteEp === 'number' &&
-      Math.abs(cp || 0) <= 250 &&
-      Math.abs(sfEp - gpuEval.whiteEp) <= 0.14
-    ) {
-      return 0.94 * sfEp + 0.06 * gpuEval.whiteEp;
-    }
     return sfEp;
   }
 
   /**
    * Returns Expected Points [0, 1] from the perspective of `color` ('w' or 'b').
    */
-  function evalToPlayerExpectedPoints(cp, mate, color, wdl = null, gpuEval = null) {
-    const whiteEp = evalToWhiteExpectedPoints(cp, mate, wdl, gpuEval);
+  function evalToPlayerExpectedPoints(cp, mate, color, wdl = null) {
+    const whiteEp = evalToWhiteExpectedPoints(cp, mate, wdl);
     return color === 'w' ? whiteEp : 1 - whiteEp;
   }
 
@@ -277,15 +269,13 @@
       evalBefore.cp,
       evalBefore.mate,
       color,
-      evalBefore.wdl,
-      evalBefore.gpuEval
+      evalBefore.wdl
     );
     let epAfter = evalToPlayerExpectedPoints(
       evalAfter.cp,
       evalAfter.mate,
       color,
-      evalAfter.wdl,
-      evalAfter.gpuEval
+      evalAfter.wdl
     );
 
     const bestUci = evalBefore.bestMoveUci;
@@ -667,14 +657,17 @@
   }
 
   /**
-   * Runs full-game review over parsed PGN data using Hybrid CPU Stockfish + WebGPU + 7-Piece Syzygy Tablebase:
-   *  - Pass 1: MultiPV=3 across CPU workers + concurrent WebGPU batch pre-scan (adaptive +1 depth on sharp tactics).
+   * Runs full-game review over parsed PGN data using parallel CPU Stockfish + 7-Piece Syzygy Tablebase:
+   *  - Pass 1: Parallel CPU workers with Stage 0 Book/Tablebase pre-pruning.
    *  - Tablebase Probe: Queries <=7-piece endgame positions for mathematical Syzygy WDL/DTZ/DTM accuracy.
-   *  - Pass 2: Paired depth-matched verification + exact same-root `searchmoves <playedUci>` evaluation
-   *    on every non-PV critical move, eliminating horizon oscillation and cross-move depth mismatches.
+   *  - Pass 2: Surgical depth verification (+2 plies, cap D20) on critical turning points.
    */
   async function analyzeFullGame(parsedGame, enginePool, options = {}) {
-    const depth = parseInt(options.depth, 10) || 16;
+    const useMovesUnit = options.depthUnit === 'moves';
+    const requestedMoves = useMovesUnit
+      ? Math.max(4, Math.min(20, parseInt(options.depth, 10) || 8))
+      : null;
+    const depth = useMovesUnit ? requestedMoves * 2 : (parseInt(options.depth, 10) || 16);
     const multiPv = Math.max(3, options.multiPv || 3);
     const batchMultiPv = Math.min(3, multiPv);
 
@@ -685,10 +678,15 @@
 
     const pass1Progress = options.onProgress
       ? (done, total, meta) =>
-          options.onProgress(done, total, { ...(meta || {}), phase: 'pass1', depth })
+          options.onProgress(done, total, {
+            ...(meta || {}),
+            phase: 'pass1',
+            depth: useMovesUnit ? requestedMoves : depth,
+            plyDepth: depth
+          })
       : null;
 
-    // Run Pass 1 (CPU Stockfish + GPU neural batch) AND 7-Piece Syzygy Tablebase probe concurrently
+    // Run Pass 1 (CPU Stockfish) AND 7-Piece Syzygy Tablebase + Masters Book probes concurrently
     const shouldProbeTb =
       options.enableTablebase !== false &&
       Tablebase &&
@@ -757,8 +755,8 @@
         const evB = evalMap.get(mv.fenBefore);
         const evA = evalMap.get(mv.fenAfter);
         if (evB && evA) {
-          const epB = evalToPlayerExpectedPoints(evB.cp, evB.mate, mv.color, evB.wdl, evB.gpuEval);
-          const epA = evalToPlayerExpectedPoints(evA.cp, evA.mate, mv.color, evA.wdl, evA.gpuEval);
+          const epB = evalToPlayerExpectedPoints(evB.cp, evB.mate, mv.color, evB.wdl);
+          const epA = evalToPlayerExpectedPoints(evA.cp, evA.mate, mv.color, evA.wdl);
           if (epB - epA <= 0.022 && epA >= 0.44 && lastBookPly === mv.ply - 1) {
             lastBookPly = mv.ply;
           }
@@ -766,8 +764,8 @@
       }
     }
 
-    // Pass 2: Surgical Depth Confirmation (+2 plies, cap D20) on top 6 decisive turning points only
-    const verifyDepth = Math.min(20, depth + 2);
+    // Pass 2: Surgical Depth Confirmation (+2/+4 plies) on top 6 decisive turning points only
+    const verifyDepth = useMovesUnit ? Math.min(40, depth + 4) : Math.min(20, depth + 2);
     const verifiedByPly = new Map();
 
     if (
@@ -835,7 +833,12 @@
 
         const pass2Progress = options.onProgress
           ? (done, total, meta) =>
-              options.onProgress(done, total, { ...(meta || {}), phase: 'verify', depth: verifyDepth })
+              options.onProgress(done, total, {
+                ...(meta || {}),
+                phase: 'verify',
+                depth: useMovesUnit ? Math.round(verifyDepth / 2) : verifyDepth,
+                plyDepth: verifyDepth
+              })
           : null;
 
         const taskResults = await enginePool.analyzeTasks(verifyTasks, pass2Progress);
@@ -922,7 +925,7 @@
 
       const whiteWinProb = tbAfter
         ? tbAfter.whiteEp
-        : evalToWhiteExpectedPoints(evalAfter.cp, evalAfter.mate, evalAfter.wdl, evalAfter.gpuEval);
+        : evalToWhiteExpectedPoints(evalAfter.cp, evalAfter.mate, evalAfter.wdl);
 
       analyzedMoves.push({
         ...move,
@@ -947,7 +950,8 @@
       startEval: evalMap.get(parsedGame.startFen) || { cp: 20, mate: null, wdl: null },
       moves: analyzedMoves,
       summary,
-      analysisDepth: depth,
+      analysisDepth: useMovesUnit ? requestedMoves : depth,
+      analysisDepthPlies: depth,
       verifiedDepth: verifyDepth
     };
   }
@@ -1058,7 +1062,7 @@
     if (players.white?.rating && !h.WhiteElo) h.WhiteElo = String(players.white.rating);
     if (players.black?.rating && !h.BlackElo) h.BlackElo = String(players.black.rating);
     if (summary?.opening?.eco && !h.ECO) h.ECO = summary.opening.eco;
-    h.Annotator = 'Chess.com Local Game Review (Stockfish 19 + WebGPU)';
+    h.Annotator = 'Chess.com Local Game Review (Stockfish 19 Lite)';
     h.Result = parsedGame.result || '*';
 
     const headerLines = Object.entries(h).map(([k, v]) => `[${k} "${String(v).replace(/"/g, '')}"]`);

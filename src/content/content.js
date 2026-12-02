@@ -257,10 +257,10 @@
     }
 
     const isBroadcastRoute =
-      /^\/(watch|tv|events|play\/online\/watch)(\/|$)/i.test(path) ||
+      /^\/(watch|tv|events|live|play\/online\/watch|tournament|tournaments|play\/arena)(\/|$)/i.test(path) ||
       Boolean(ctx.isWatchTabActive);
     const isLiveOrDailyGameRoute =
-      /^\/(game\/(live|daily)|live\/game|daily\/game)(\/|$)/i.test(path);
+      /^\/(game\/(live|daily|\d+)|live\/game|daily\/game)(\/|$)/i.test(path);
 
     if (!isBroadcastRoute && !isLiveOrDailyGameRoute) {
       return { allowed: false, reason: 'Fail-closed: Route is not an allowed spectator view.' };
@@ -292,15 +292,22 @@
     );
     const modeStr = String(ctx.gameMode || '').toLowerCase();
     const verifiedSpectatorMode =
-      modeStr === 'watching' || modeStr === 'spectating' || ctx.hasExplicitSpectatorSignal === true;
+      ['watch', 'watching', 'spectate', 'spectating', 'observe', 'observing', 'observer', 'broadcast', 'tv', 'events'].includes(modeStr) ||
+      ctx.hasExplicitSpectatorSignal === true;
     const verifiedThirdPartyUser = Boolean(me && hasTwoNamedPlayers && me !== w && me !== b);
+    const verifiedGuestSpectator = Boolean(
+      ctx.isLoggedOut === true &&
+      hasTwoNamedPlayers &&
+      !w.startsWith('guest') &&
+      !b.startsWith('guest')
+    );
 
     // Fail-closed on ongoing /game/live or /game/daily URLs: require positive non-player proof!
     if (isOngoing && isLiveOrDailyGameRoute && !isBroadcastRoute) {
       if (!hasTwoNamedPlayers) {
         return { allowed: false, reason: 'Fail-closed: Player usernames not verified.' };
       }
-      if (!verifiedThirdPartyUser && !verifiedSpectatorMode) {
+      if (!verifiedThirdPartyUser && !verifiedSpectatorMode && !verifiedGuestSpectator) {
         return { allowed: false, reason: 'Fail-closed: Cannot positively verify non-player spectator status.' };
       }
     }
@@ -908,6 +915,21 @@
         return true;
       }
     }
+
+    const sidebarScopes = document.querySelectorAll(
+      '#board-layout-sidebar, .sidebar-component, .board-layout-sidebar, .game-controls-controller-component, .live-game-buttons-component'
+    );
+    for (const scope of sidebarScopes) {
+      const buttons = scope.querySelectorAll('button');
+      for (const btn of buttons) {
+        if (!btn || btn.disabled || !isVisible(btn)) continue;
+        const txt = (btn.textContent || '').trim();
+        const aria = (btn.getAttribute('aria-label') || '').trim();
+        if (/^(resign|abort|offer draw)$/i.test(txt) || /^(resign|abort|offer draw)$/i.test(aria)) {
+          return true;
+        }
+      }
+    }
     return false;
   }
 
@@ -1028,7 +1050,7 @@
         return { username: fallbackName, rating: '', avatar: '', clock: '', title: '' };
       }
       const nameEl = container.querySelector(
-        '.user-username-component, [data-test-element="user-tagline-username"], .user-tagline-username, .cc-user-username-component, a[href*="/member/"]'
+        '.user-username-component, [data-test-element="user-tagline-username"], .user-tagline-username, .cc-user-username-component, .user-username-link, .cc-user-username-link, [data-cy="user-tagline-username"], [data-username], a[href*="/member/"]'
       );
       const ratingEl = container.querySelector(
         '.user-tagline-rating, [data-test-element="user-tagline-rating"], .cc-user-rating-default'
@@ -1040,8 +1062,9 @@
       );
 
       const rawRating = (ratingEl?.textContent || '').replace(/[()]/g, '').trim();
+      const rawName = (nameEl?.getAttribute?.('data-username') || nameEl?.textContent || fallbackName).trim();
       return {
-        username: (nameEl?.textContent || fallbackName).trim(),
+        username: rawName || fallbackName,
         rating: rawRating,
         title: (titleEl?.textContent || '').trim(),
         avatar: avatarEl?.src || avatarEl?.getAttribute('src') || '',
@@ -1050,14 +1073,52 @@
     };
 
     const topEl = document.querySelector(
-      '.board-layout-top .player-component, #board-layout-player-top, .board-layout-top'
+      '.board-layout-top .player-component, #board-layout-player-top, .board-layout-player-top, .board-layout-top, .player-top, [data-cy="player-top"], [data-test-element="player-top"]'
     );
     const bottomEl = document.querySelector(
-      '.board-layout-bottom .player-component, #board-layout-player-bottom, .board-layout-bottom'
+      '.board-layout-bottom .player-component, #board-layout-player-bottom, .board-layout-player-bottom, .board-layout-bottom, .player-bottom, [data-cy="player-bottom"], [data-test-element="player-bottom"]'
     );
 
-    const topPlayer = parsePlayerEl(topEl, isFlipped ? 'White' : 'Black');
-    const bottomPlayer = parsePlayerEl(bottomEl, isFlipped ? 'Black' : 'White');
+    const fallbackTop = isFlipped ? 'White' : 'Black';
+    const fallbackBottom = isFlipped ? 'Black' : 'White';
+    const topPlayer = parsePlayerEl(topEl, fallbackTop);
+    const bottomPlayer = parsePlayerEl(bottomEl, fallbackBottom);
+
+    if (topPlayer.username === fallbackTop || bottomPlayer.username === fallbackBottom) {
+      const boardEl = findPrimaryBoardElement();
+      const boardScope =
+        boardEl?.closest?.('#board-layout-main, .board-layout-main, .board-layout-container, main') ||
+        boardEl?.parentElement?.parentElement;
+      if (boardScope && boardScope.querySelectorAll) {
+        const foundNames = Array.from(
+          boardScope.querySelectorAll(
+            '[data-test-element="user-tagline-username"], .cc-user-username-component, .user-username-component, .user-tagline-username, .user-username-link'
+          )
+        )
+          .filter(
+            (el) =>
+              el &&
+              !el.closest?.('#sb, .nav-menu-area, [data-cy="nav-menu"], [data-clgr-ui="true"]') &&
+              isVisible(el)
+          )
+          .map((el) => ({
+            name: (el.getAttribute?.('data-username') || el.textContent || '').trim(),
+            top: el.getBoundingClientRect?.().top || 0
+          }))
+          .filter((item) => Boolean(item.name));
+
+        foundNames.sort((a, b) => a.top - b.top);
+        if (foundNames.length >= 2) {
+          if (topPlayer.username === fallbackTop) {
+            topPlayer.username = foundNames[0].name;
+          }
+          const bottomCandidate = foundNames[foundNames.length - 1].name;
+          if (bottomPlayer.username === fallbackBottom && bottomCandidate !== topPlayer.username) {
+            bottomPlayer.username = bottomCandidate;
+          }
+        }
+      }
+    }
 
     const players = isFlipped
       ? { white: topPlayer, black: bottomPlayer }
@@ -1206,6 +1267,7 @@
         ok: false,
         isLiveGame: pageState.hasLiveControls,
         isSpectating: specCheck.allowed,
+        spectatorReason: specCheck.reason,
         theme,
         error: gate.reason
       };
@@ -1348,59 +1410,64 @@
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Helvetica, Arial, sans-serif;
         }
         .wrap {
-          display: flex;
-          align-items: stretch;
+          display: inline-flex;
+          align-items: center;
           width: ${isFloating ? 'auto' : '100%'};
           box-sizing: border-box;
-          ${isFloating ? 'border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);' : ''}
+          ${isFloating
+            ? 'gap: 4px; padding: 4px 6px 4px 7px; border-radius: 999px; background: rgba(38, 36, 33, 0.94); backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.13); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.44); transition: border-color 0.15s ease, box-shadow 0.15s ease;'
+            : ''}
         }
+        ${isFloating ? '.wrap:hover { border-color: rgba(129, 182, 76, 0.55); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52); }' : ''}
         .btn {
           all: unset;
           box-sizing: border-box;
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          gap: 8px;
+          gap: ${isFloating ? '7px' : '8px'};
           width: ${isFloating ? 'auto' : '100%'};
-          min-height: ${isFloating ? '40px' : '44px'};
-          padding: ${isFloating ? '8px 14px' : '10px 16px'};
-          border-radius: ${isFloating ? '9px 0 0 9px' : '8px'};
-          border-bottom: 4px solid #537a32;
-          background: #81b64c;
-          color: #ffffff;
-          font-size: ${isFloating ? '13.5px' : '15px'};
-          font-weight: 800;
+          min-height: ${isFloating ? '24px' : '40px'};
+          padding: ${isFloating ? '1px 4px 1px 0' : '9px 15px'};
+          border-radius: ${isFloating ? '999px' : '8px'};
+          border-bottom: ${isFloating ? 'none' : '2px solid #537a32'};
+          background: ${isFloating ? 'transparent' : '#81b64c'};
+          color: ${isFloating ? '#f1f1f1' : '#ffffff'};
+          font-size: ${isFloating ? '12.5px' : '14px'};
+          font-weight: ${isFloating ? '600' : '700'};
           line-height: 1.2;
           white-space: nowrap;
-          text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
+          text-shadow: ${isFloating ? 'none' : '0 1px 1px rgba(0, 0, 0, 0.22)'};
           cursor: pointer;
-          transition: background-color 0.14s ease, transform 0.08s ease;
+          transition: background-color 0.14s ease, color 0.14s ease, transform 0.08s ease;
           user-select: none;
         }
         .btn:hover:not(:disabled) {
-          background: #95c85c;
+          background: ${isFloating ? 'transparent' : '#95c85c'};
+          color: #ffffff;
         }
         .btn:active:not(:disabled) {
           transform: translateY(1px);
-          border-bottom-width: 2px;
+          ${isFloating ? '' : 'border-bottom-width: 1px;'}
         }
         .btn:disabled {
           opacity: 0.72;
           cursor: wait;
         }
-        .icon {
-          width: 16px;
-          height: 16px;
+        .badge {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          width: ${isFloating ? '22px' : '18px'};
+          height: ${isFloating ? '22px' : '18px'};
+          border-radius: 50%;
+          background: ${isFloating ? '#81b64c' : 'transparent'};
           flex-shrink: 0;
         }
-        .tag {
-          background: rgba(0, 0, 0, 0.22);
-          border-radius: 4px;
-          padding: 2px 6px;
-          font-size: 10.5px;
-          font-weight: 800;
-          letter-spacing: 0.04em;
-          text-transform: uppercase;
+        .icon {
+          width: ${isFloating ? '12px' : '16px'};
+          height: ${isFloating ? '12px' : '16px'};
+          flex-shrink: 0;
         }
         .dismiss {
           all: unset;
@@ -1408,31 +1475,33 @@
           display: ${isFloating ? 'inline-flex' : 'none'};
           align-items: center;
           justify-content: center;
-          width: 30px;
-          border-radius: 0 9px 9px 0;
-          border-left: 1px solid rgba(0, 0, 0, 0.18);
-          border-bottom: 4px solid #537a32;
-          background: #73a642;
-          color: rgba(255, 255, 255, 0.9);
+          width: 22px;
+          height: 22px;
+          border-radius: 50%;
+          background: transparent;
+          color: #9e9c99;
           font-size: 13px;
-          font-weight: 800;
+          font-weight: 600;
+          line-height: 1;
           cursor: pointer;
-          transition: background-color 0.14s ease;
+          transition: background-color 0.14s ease, color 0.14s ease;
           user-select: none;
         }
         .dismiss:hover {
-          background: #659439;
+          background: rgba(255, 255, 255, 0.1);
           color: #ffffff;
         }
       </style>
       <div class="wrap">
         <button type="button" class="btn">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 2.5l2.7 5.7 6.3.9-4.5 4.4 1.1 6.3L12 16.8l-5.6 3 1.1-6.3L3 9.1l6.3-.9L12 2.5z" fill="#ffffff"/>
-          </svg>
+          <span class="badge">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 2.5l2.7 5.7 6.3.9-4.5 4.4 1.1 6.3L12 16.8l-5.6 3 1.1-6.3L3 9.1l6.3-.9L12 2.5z" fill="#ffffff"/>
+            </svg>
+          </span>
           <span class="label">Game Review</span>
         </button>
-        <button type="button" class="dismiss" title="Hide" aria-label="Hide">✕</button>
+        <button type="button" class="dismiss" title="Hide" aria-label="Hide">×</button>
       </div>
     `;
 
@@ -1537,7 +1606,7 @@
       }
     }
 
-    // Priority 3: Sleek Bottom-Left Floating Pill (clear of Chess.com's right Analysis sidebar & left nav rail)
+    // Priority 3: Sleek Bottom-Right Floating Pill (clear of top-right toolbar & Chess.com nav rails)
     return { mode: 'floating', parent: document.body, afterNode: null };
   }
 
@@ -1588,8 +1657,7 @@
     spectatorEvalBar: true,
     spectatorShowBestMove: true,
     puzzlesEnabled: true,
-    evalBarDepth: 18,
-    useGpu: true
+    evalBarDepth: 18
   };
   let spectatorEvalHost = null;
   let spectatorShadowEls = null;
@@ -1602,6 +1670,8 @@
   let spectatorReqCounter = 0;
   let activeSpectatorReqId = 0;
   let latestSpectatorEval = null;
+  let cachedStoredChessComUser = null;
+  let lastLoggedSpectatorBlockReason = null;
   let dismissedPuzzlesLauncher = false;
 
   /**
@@ -1709,6 +1779,15 @@
     host.className = 'clgr-spectator-board-overlay';
     host.setAttribute('data-clgr-ui', 'true');
     host.setAttribute('data-clgr-spectator-overlay', 'true');
+    host.style.setProperty('position', 'fixed', 'important');
+    host.style.setProperty('z-index', '9985', 'important');
+    host.style.setProperty('margin', '0', 'important');
+    host.style.setProperty('padding', '0', 'important');
+    host.style.setProperty('border', 'none', 'important');
+    host.style.setProperty('background', 'transparent', 'important');
+    host.style.setProperty('box-sizing', 'border-box', 'important');
+    host.style.setProperty('overflow', 'hidden', 'important');
+    host.style.setProperty('pointer-events', 'none', 'important');
 
     const shadow = host.attachShadow({ mode: 'open' });
     shadow.innerHTML = `
@@ -1785,6 +1864,24 @@
       if (rect.width < 150 || rect.height < 150) continue;
       // Prefer near-square 8x8 board boxes over wide layout containers
       if (Math.abs(rect.width - rect.height) > 64) continue;
+      const area = rect.width * rect.height;
+      if (area > bestArea) {
+        bestArea = area;
+        best = el;
+      }
+    }
+    if (best) return best;
+
+    // Aspect-ratio fallback for responsive/non-uniform containers on spectator routes
+    const fallbackCandidates = Array.from(
+      document.querySelectorAll('wc-chess-board, chess-board, #board-single, #board-layout-chessboard')
+    );
+    for (const el of fallbackCandidates) {
+      if (!isVisible(el)) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 150 || rect.height < 150) continue;
+      const ratio = rect.width / rect.height;
+      if (ratio < 0.75 || ratio > 1.35) continue;
       const area = rect.width * rect.height;
       if (area > bestArea) {
         bestArea = area;
@@ -1870,15 +1967,30 @@
     return `${placement} ${turn} ${castling || '-'} - 0 ${Math.floor(domMoves.length / 2) + 1}`;
   }
 
-  function hasVisibleNativeEvalBar() {
+  function hasVisibleNativeEvalBar(boardEl = null) {
     const candidates = document.querySelectorAll(
       '.evaluation-bar-component, .eval-bar-component, [data-cy="evaluation-bar"]'
     );
+    const boardRect = boardEl && typeof boardEl.getBoundingClientRect === 'function'
+      ? boardEl.getBoundingClientRect()
+      : null;
     for (const el of candidates) {
       if (!isVisible(el)) continue;
       if (el.classList.contains('evaluation-bar-disabled') || el.closest('[hidden], .hidden')) continue;
+      if (typeof window !== 'undefined' && window.getComputedStyle) {
+        const cs = window.getComputedStyle(el);
+        if (cs.opacity === '0' || cs.visibility === 'hidden' || cs.display === 'none') continue;
+      }
       const rect = el.getBoundingClientRect();
       if (rect.width < 8 || rect.height < 120) continue;
+      if (boardRect && boardRect.width >= 140 && boardRect.height >= 140) {
+        const overlapsVert = rect.bottom > boardRect.top + 10 && rect.top < boardRect.bottom - 10;
+        const nearBoard =
+          Math.abs(rect.right - boardRect.left) <= 120 ||
+          Math.abs(rect.left - boardRect.right) <= 120 ||
+          (rect.left >= boardRect.left - 120 && rect.right <= boardRect.right + 120);
+        if (!overlapsVert || !nearBoard) continue;
+      }
       const fillChild = el.querySelector(
         '.evaluation-bar-white, .evaluation-bar-black, .evaluation-bar-fill, [class*="fill"]'
       );
@@ -1889,36 +2001,101 @@
     return false;
   }
 
+  function isVisibleLoggedOutUi() {
+    const loginBtn = document.querySelector(
+      '#sb a[href*="/login"], a[href*="/login_and_go"], .nav-action-login, [data-cy="nav-login"]'
+    );
+    return Boolean(loginBtn && isVisible(loginBtn));
+  }
+
   function detectLoggedInUserFallback() {
-    if (latestMainWorldState?.loggedInUser) return latestMainWorldState.loggedInUser;
+    const cacheUser = (name) => {
+      const cleaned = typeof name === 'string' ? name.trim() : '';
+      if (!cleaned) return null;
+      const changed = cachedStoredChessComUser !== cleaned;
+      cachedStoredChessComUser = cleaned;
+      try {
+        if (typeof sessionStorage !== 'undefined') {
+          sessionStorage.setItem('clgr_logged_in_user', cleaned);
+        }
+      } catch {}
+      if (changed) {
+        try {
+          if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+            chrome.storage.local.set({ clgrLoggedInUser: cleaned }).catch(() => {});
+          }
+        } catch {}
+      }
+      return cleaned;
+    };
+
+    if (isVisibleLoggedOutUi()) {
+      const hadCached = Boolean(cachedStoredChessComUser);
+      cachedStoredChessComUser = null;
+      try { sessionStorage?.removeItem('clgr_logged_in_user'); } catch {}
+      if (hadCached) {
+        try {
+          if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+            chrome.storage.local.remove('clgrLoggedInUser').catch(() => {});
+          }
+        } catch {}
+      }
+      return null;
+    }
+
+    if (latestMainWorldState?.loggedInUser) return cacheUser(latestMainWorldState.loggedInUser);
     const dataAttr =
       document.documentElement?.getAttribute('data-username') ||
-      document.body?.getAttribute('data-username');
-    if (dataAttr && dataAttr.trim()) return dataAttr.trim();
+      document.body?.getAttribute('data-username') ||
+      document.querySelector('meta[name="username"]')?.getAttribute('content');
+    if (dataAttr && dataAttr.trim()) return cacheUser(dataAttr.trim());
 
     const navLink = document.querySelector(
-      '[data-user-activity-key][data-username], #sb a[href*="/member/"], .nav-user-popover a[href*="/member/"], a.home-username-link[href*="/member/"]'
+      '[data-user-activity-key][data-username], #notifications-request[data-username], #sb a[href*="/member/"], .nav-menu-area a[href*="/member/"], a[data-nav-link="profile"][href*="/member/"], [data-test-element="sidebar-profile-link"][href*="/member/"], a[data-test-element="user-profile-link"][href*="/member/"], .nav-action-user a[href*="/member/"], .nav-user-popover a[href*="/member/"], [data-test-element="user-popover-username"], .nav-user-component [data-username], header a[href*="/member/"], a.home-username-link[href*="/member/"]'
     );
     if (navLink) {
       const attr = navLink.getAttribute('data-username');
-      if (attr && attr.trim()) return attr.trim();
+      if (attr && attr.trim()) return cacheUser(attr.trim());
       const m = (navLink.getAttribute('href') || '').match(/\/member\/([^/?#]+)/i);
-      if (m && m[1]) return decodeURIComponent(m[1]).trim();
+      if (m && m[1]) return cacheUser(decodeURIComponent(m[1]).trim());
+      if (navLink.getAttribute('data-test-element') === 'user-popover-username') {
+        const textName = (navLink.textContent || '').trim();
+        if (textName) return cacheUser(textName);
+      }
+    }
+
+    try {
+      const cached = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('clgr_logged_in_user') : null;
+      if (cached && cached.trim()) return cached.trim();
+    } catch {}
+    if (cachedStoredChessComUser && cachedStoredChessComUser.trim()) {
+      return cachedStoredChessComUser.trim();
     }
     return null;
   }
 
   function detectIsWatchTabActive() {
-    return Boolean(
+    if (
       document.querySelector(
-        '[data-tab="watch"].tabs-active, [data-cy="watch-tab"][aria-selected="true"], .watch-games-component, .spectator-component'
+        '[data-tab="watch"].tabs-active, [data-tab="watch"].active, [data-tab="watch"][aria-selected="true"], [data-cy="watch-tab"].tabs-active, [data-cy="watch-tab"][aria-selected="true"], .watch-games-component, .spectator-component'
       )
+    ) {
+      return true;
+    }
+    const activeTabs = document.querySelectorAll(
+      '#board-layout-sidebar .tabs-active, #board-layout-sidebar .cc-tab-item-active, #board-layout-sidebar [role="tab"][aria-selected="true"], .sidebar-component .tabs-active, .sidebar-component .cc-tab-item-active, .sidebar-component [role="tab"][aria-selected="true"], .board-layout-sidebar .tabs-active, .board-layout-sidebar .cc-tab-item-active, .board-layout-sidebar [role="tab"][aria-selected="true"]'
     );
+    for (const tab of activeTabs) {
+      if (!isVisible(tab)) continue;
+      const label = (tab.textContent || '').trim();
+      if (/^(watch|events|tv)$/i.test(label)) return true;
+    }
+    return false;
   }
 
   function checkCurrentPageSpectatorGate() {
     if (typeof window === 'undefined' || typeof document === 'undefined') {
-      return { allowed: false, reason: 'No DOM.', fen: null, boardEl: null, isFlipped: false };
+      return { allowed: false, reason: 'No DOM.', fen: null, boardEl: null, isFlipped: false, isWatchTabActive: false };
     }
     const boardEl = findPrimaryBoardElement();
     const isFlipped =
@@ -1937,13 +2114,36 @@
       (Array.isArray(latestMainWorldState?.controllerMoves) && latestMainWorldState.controllerMoves.length) ||
       extractMovesFromDom().length;
 
+    const isWatchTabActive = detectIsWatchTabActive();
+    const spectatorEls = Array.from(
+      document.querySelectorAll(
+        '.spectator-component, [data-cy="spectator-chat"], .game-spectator-component, .game-observers-component, .observers-list-component, [class*="observer" i], [class*="spectator" i], [data-cy*="spectator" i], .watch-games-component, .events-game-component, .broadcast-component'
+      )
+    );
+    const hasScopedSpectatorDom = spectatorEls.some(
+      (el) => !el.closest('#sb, .nav-menu-area, [data-cy="nav-menu"], [data-clgr-ui="true"]')
+    );
+    const hasSpectatorSidebarTabs = !pageState.hasLiveControls && Array.from(
+      document.querySelectorAll(
+        '#board-layout-sidebar [data-tab="watch"], #board-layout-sidebar [data-tab="newGame"], #board-layout-sidebar [data-cy="new-game-tab"], #board-layout-sidebar [data-cy="watch-tab"], .sidebar-component [data-tab="watch"], .sidebar-component [data-tab="newGame"], .sidebar-component [data-cy="new-game-tab"], .sidebar-component [data-cy="watch-tab"], .board-layout-sidebar [data-tab="watch"], .board-layout-sidebar [data-tab="newGame"], .board-layout-sidebar [data-cy="new-game-tab"], .board-layout-sidebar [data-cy="watch-tab"]'
+      )
+    ).some((el) => isVisible(el));
+    const hasSpectatorReferrer = !pageState.hasLiveControls && Boolean(
+      typeof document.referrer === 'string' &&
+      /^https:\/\/([^/]+\.)?chess\.com\/(watch|tv|events|live|member|tournament|tournaments)(\/|$)/i.test(document.referrer)
+    );
     const hasExplicitSpectatorSignal = Boolean(
-      document.querySelector('.spectator-component, [data-cy="spectator-chat"], .game-spectator-component')
+      latestMainWorldState?.isReadOnly === true ||
+      hasScopedSpectatorDom ||
+      hasSpectatorSidebarTabs ||
+      hasSpectatorReferrer
     );
 
+    const pathname = window.location.pathname;
+    const isLoggedOut = isVisibleLoggedOutUi();
     const gate = validateSpectatorEvalAllowed({
       spectatorEvalBarEnabled: liveFeatureSettings.spectatorEvalBar !== false,
-      pathname: window.location.pathname,
+      pathname,
       hasBoard: Boolean(boardEl),
       fen,
       hasLivePlayerControls: pageState.hasLiveControls,
@@ -1951,18 +2151,23 @@
       moveCount,
       gameMode: latestMainWorldState?.gameMode || null,
       hasExplicitSpectatorSignal,
-      isWatchTabActive: detectIsWatchTabActive(),
+      isWatchTabActive,
       loggedInUser: detectLoggedInUserFallback(),
+      isLoggedOut,
       whiteUsername: players.white?.username || '',
       blackUsername: players.black?.username || '',
-      hasNativeEvalBar: hasVisibleNativeEvalBar()
+      hasNativeEvalBar: hasVisibleNativeEvalBar(boardEl)
     });
+
+    const effectiveWatchTabActive =
+      isWatchTabActive || (gate.allowed && /^\/play\/online(\/|$)/i.test(pathname));
 
     return {
       ...gate,
       fen,
       boardEl,
-      isFlipped
+      isFlipped,
+      isWatchTabActive: effectiveWatchTabActive
     };
   }
 
@@ -1995,12 +2200,24 @@
   }
 
   const EVAL_DEPTH_CHOICES = [
-    { val: 14, label: 'd14' },
-    { val: 18, label: 'd18' },
-    { val: 22, label: 'd22' },
-    { val: 26, label: 'd26' },
+    { val: 8, label: 'd8 · 8m' },
+    { val: 12, label: 'd12 · 12m' },
+    { val: 14, label: 'd14 · 14m' },
+    { val: 18, label: 'd18 · 18m' },
     { val: 'infinite', label: '∞ Unlimited' }
   ];
+
+  function normalizeContentEvalBarDepth(settingsObj) {
+    const raw = settingsObj?.evalBarDepth;
+    if (raw === 'infinite' || raw === 'unlimited' || raw === 0 || raw === '0') {
+      return 'infinite';
+    }
+    const parsed = parseInt(raw, 10);
+    if (settingsObj?.depthUnit === 'moves' && [8, 12, 14, 18].includes(parsed)) {
+      return parsed;
+    }
+    return 18;
+  }
 
   async function setSpectatorDepthPreference(nextDepth) {
     liveFeatureSettings.evalBarDepth = nextDepth;
@@ -2018,7 +2235,8 @@
         await chrome.storage.local.set({
           reviewSettings: {
             ...(stored?.reviewSettings || {}),
-            evalBarDepth: nextDepth
+            evalBarDepth: nextDepth,
+            depthUnit: 'moves'
           }
         });
       }
@@ -2036,6 +2254,15 @@
     host.className = 'clgr-spectator-eval-host';
     host.setAttribute('data-clgr-ui', 'true');
     host.setAttribute('data-clgr-spectator-eval', 'true');
+    host.style.setProperty('position', 'fixed', 'important');
+    host.style.setProperty('z-index', '9990', 'important');
+    host.style.setProperty('margin', '0', 'important');
+    host.style.setProperty('padding', '0', 'important');
+    host.style.setProperty('border', 'none', 'important');
+    host.style.setProperty('background', 'transparent', 'important');
+    host.style.setProperty('box-sizing', 'border-box', 'important');
+    host.style.setProperty('overflow', 'visible', 'important');
+    host.style.setProperty('pointer-events', 'auto', 'important');
 
     const curDepthStr = String(liveFeatureSettings.evalBarDepth ?? 18);
     const shadow = host.attachShadow({ mode: 'open' });
@@ -2096,15 +2323,16 @@
           position: absolute;
           top: 0;
           left: calc(100% + 6px);
-          background: #211f1c;
-          border: 1px solid #45423e;
-          border-radius: 6px;
+          background: rgba(33, 31, 28, 0.96);
+          backdrop-filter: blur(8px);
+          border: 1px solid rgba(255, 255, 255, 0.12);
+          border-radius: 8px;
           padding: 4px;
           display: flex;
           flex-direction: column;
           gap: 2px;
-          min-width: 88px;
-          box-shadow: 0 8px 22px rgba(0, 0, 0, 0.58);
+          min-width: 96px;
+          box-shadow: 0 10px 26px rgba(0, 0, 0, 0.56);
           z-index: 30;
         }
         .depth-menu.hidden {
@@ -2165,6 +2393,7 @@
         .fill-top {
           width: 100%;
           height: 50%;
+          flex-shrink: 0;
           background: #403d39;
           transition: height 0.34s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.15s ease;
         }
@@ -2271,6 +2500,7 @@
       chip,
       menu,
       menuBtns,
+      bestToggleBtn,
       fillTop: shadow.querySelector('.fill-top'),
       fillBottom: shadow.querySelector('.fill-bottom'),
       scoreTop: shadow.querySelector('.score-top'),
@@ -2334,10 +2564,13 @@
     const mate = evalData ? evalData.mate : null;
     const wdl = evalData ? evalData.wdl : null;
 
-    const whitePct = Math.max(4, Math.min(96, evalToWhiteWinRatio(cp, mate, wdl) * 100));
+    const isForcedMate = mate !== null && mate !== undefined;
+    const whiteLeading = isForcedMate ? (mate > 0 || (mate === 0 && (cp || 0) >= 0)) : (cp || 0) >= 0;
+    const whitePct = isForcedMate
+      ? (whiteLeading ? 100 : 0)
+      : Math.max(4, Math.min(96, evalToWhiteWinRatio(cp, mate, wdl) * 100));
     const blackPct = 100 - whitePct;
     const label = formatSpectatorScore(cp, mate);
-    const whiteLeading = mate !== null && mate !== undefined ? mate > 0 : (cp || 0) >= 0;
 
     if (!isFlipped) {
       els.fillTop.style.height = `${blackPct}%`;
@@ -2359,13 +2592,14 @@
 
     const isUnlimited = liveFeatureSettings.evalBarDepth === 'infinite';
     const curD = evalData?.depth || 0;
+    const isTerminalDone = Boolean(evalData && evalData.done && curD === 0 && (evalData.plyDepth || 0) === 0);
     if (els.chip) {
-      if (!evalData) {
-        els.chip.textContent = isUnlimited ? 'd..∞' : `d${liveFeatureSettings.evalBarDepth || 18}`;
+      if (!evalData || (curD === 0 && !evalData.done)) {
+        els.chip.textContent = 'd..';
         els.chip.classList.add('thinking');
-      } else if (curD === 0 && !evalData.done) {
-        els.chip.textContent = evalData.gpuActive ? 'GPU' : 'd..';
-        els.chip.classList.add('thinking');
+      } else if (isTerminalDone) {
+        els.chip.textContent = mate === 0 ? '#' : 'end';
+        els.chip.classList.remove('thinking');
       } else {
         els.chip.textContent = isUnlimited ? `d${curD}·∞` : `d${curD}`;
         els.chip.classList.toggle('thinking', !evalData.done);
@@ -2374,8 +2608,11 @@
 
     if (evalData && els.bar) {
       const signPrefix = mate === null && (cp || 0) > 0 ? '+' : mate === null && (cp || 0) < 0 ? '-' : '';
-      const moveHint = evalData.bestMoveSan ? ` · Best: ${evalData.bestMoveSan}` : '';
-      const gpuTag = evalData.gpuActive ? ' + WebGPU' : '';
+      const moveHint =
+        liveFeatureSettings.spectatorShowBestMove !== false && evalData.bestMoveSan
+          ? ` · Best: ${evalData.bestMoveSan}`
+          : '';
+      const plyHint = evalData.plyDepth ? `, ${evalData.plyDepth}p` : '';
       let wdlHint = '';
       if (Array.isArray(wdl) && wdl.length === 3) {
         const tot = wdl[0] + wdl[1] + wdl[2];
@@ -2383,7 +2620,7 @@
           wdlHint = ` · WDL ${Math.round((wdl[0] / tot) * 100)}%/${Math.round((wdl[1] / tot) * 100)}%/${Math.round((wdl[2] / tot) * 100)}%`;
         }
       }
-      els.bar.title = `Stockfish 19${gpuTag} (d=${curD}${isUnlimited ? '/∞' : ''}) · ${signPrefix}${label}${wdlHint}${moveHint} (Click to set depth)`;
+      els.bar.title = `Stockfish 19 Lite (d${curD}${isUnlimited ? '/∞' : ''} · ${curD} moves${plyHint}) · ${signPrefix}${label}${wdlHint}${moveHint} (Click to set depth)`;
     }
   }
 
@@ -2404,9 +2641,11 @@
       spectatorBoardOverlayHost = null;
       spectatorOverlaySvg = null;
     }
-    if (lastSpectatorFenSent !== null) {
+    if (lastSpectatorFenSent !== null || lastSpectatorDepthSent !== null) {
       lastSpectatorFenSent = null;
+      lastSpectatorDepthSent = null;
       latestSpectatorEval = null;
+      activeSpectatorReqId++;
       if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
         chrome.runtime.sendMessage({ type: 'STOP_SPECTATOR_EVAL' }).catch(() => {});
       }
@@ -2416,9 +2655,14 @@
   function syncSpectatorEvalBar() {
     const check = checkCurrentPageSpectatorGate();
     if (!check.allowed || !check.boardEl || !check.fen) {
+      if (check.reason && check.reason !== lastLoggedSpectatorBlockReason) {
+        lastLoggedSpectatorBlockReason = check.reason;
+        console.debug('[CLGR Spectator]', check.reason);
+      }
       unmountSpectatorEvalBar();
       return;
     }
+    lastLoggedSpectatorBlockReason = null;
 
     ensureSpectatorEvalBarDom();
     positionSpectatorEvalBar(check.boardEl);
@@ -2442,17 +2686,38 @@
       typeof chrome !== 'undefined' &&
       chrome.runtime?.sendMessage
     ) {
-      lastSpectatorFenSent = check.fen;
+      if (check.fen !== lastSpectatorFenSent) {
+        latestSpectatorEval = latestSpectatorEval
+          ? { ...latestSpectatorEval, fen: check.fen, depth: 0, bestMoveUci: null, bestMoveSan: null, done: false }
+          : null;
+        renderSpectatorEvalVisuals(latestSpectatorEval, check.isFlipped);
+        renderSpectatorBoardBestMove(latestSpectatorEval, check.fen, check.boardEl, check.isFlipped);
+      }
+      const sentFen = check.fen;
+      lastSpectatorFenSent = sentFen;
       lastSpectatorDepthSent = desiredDepth;
       const reqId = ++spectatorReqCounter;
       activeSpectatorReqId = reqId;
       chrome.runtime.sendMessage({
         type: 'EVALUATE_SPECTATOR_FEN',
-        fen: check.fen,
+        fen: sentFen,
         depth: desiredDepth,
         requestId: reqId,
-        isVerifiedSpectator: true
-      }).catch(() => {});
+        isVerifiedSpectator: true,
+        isWatchTabActive: Boolean(check.isWatchTabActive)
+      }).then((res) => {
+        if (!res || !res.ok) {
+          if (lastSpectatorFenSent === sentFen && lastSpectatorDepthSent === desiredDepth) {
+            lastSpectatorFenSent = null;
+            lastSpectatorDepthSent = null;
+          }
+        }
+      }).catch(() => {
+        if (lastSpectatorFenSent === sentFen && lastSpectatorDepthSent === desiredDepth) {
+          lastSpectatorFenSent = null;
+          lastSpectatorDepthSent = null;
+        }
+      });
     }
   }
 
@@ -2485,10 +2750,19 @@
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
         }
         .wrap {
-          display: flex;
-          align-items: stretch;
-          border-radius: 10px;
-          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 4px 6px 4px 7px;
+          border-radius: 999px;
+          background: rgba(38, 36, 33, 0.94);
+          backdrop-filter: blur(10px);
+          border: 1px solid rgba(255, 255, 255, 0.13);
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.44);
+          transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .wrap:hover {
+          border-color: rgba(129, 182, 76, 0.55);
         }
         .btn {
           all: unset;
@@ -2496,24 +2770,24 @@
           display: inline-flex;
           align-items: center;
           gap: 7px;
-          min-height: 38px;
-          padding: 7px 13px;
-          border-radius: 9px 0 0 9px;
-          border-bottom: 3px solid #537a32;
-          background: #81b64c;
-          color: #ffffff;
-          font-size: 13px;
-          font-weight: 800;
+          min-height: 24px;
+          padding: 1px 4px 1px 0;
+          color: #f1f1f1;
+          font-size: 12.5px;
+          font-weight: 600;
           cursor: pointer;
           white-space: nowrap;
         }
-        .btn:hover { background: #95c85c; }
-        .tag {
-          background: rgba(0, 0, 0, 0.22);
-          border-radius: 4px;
-          padding: 2px 5px;
-          font-size: 10px;
-          font-weight: 800;
+        .btn:hover { color: #ffffff; }
+        .badge {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          width: 22px;
+          height: 22px;
+          border-radius: 50%;
+          background: #81b64c;
+          flex-shrink: 0;
         }
         .dismiss {
           all: unset;
@@ -2521,23 +2795,31 @@
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          width: 28px;
-          border-radius: 0 9px 9px 0;
-          border-left: 1px solid rgba(0, 0, 0, 0.18);
-          border-bottom: 3px solid #537a32;
-          background: #73a642;
-          color: #ffffff;
-          font-size: 12px;
-          font-weight: 800;
+          width: 22px;
+          height: 22px;
+          border-radius: 50%;
+          background: transparent;
+          color: #9e9c99;
+          font-size: 13px;
+          font-weight: 600;
           cursor: pointer;
+          transition: background-color 0.14s ease, color 0.14s ease;
         }
-        .dismiss:hover { background: #659439; }
+        .dismiss:hover {
+          background: rgba(255, 255, 255, 0.1);
+          color: #ffffff;
+        }
       </style>
       <div class="wrap">
         <button type="button" class="btn">
+          <span class="badge">
+            <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+              <path d="M20.5 11H19V7a2 2 0 00-2-2h-4V3.5a2.5 2.5 0 00-5 0V5H4a2 2 0 00-2 2v3.8h1.5a2.7 2.7 0 010 5.4H2V20a2 2 0 002 2h3.8v-1.5a2.7 2.7 0 015.4 0V22H17a2 2 0 002-2v-4h1.5a2.5 2.5 0 000-5z" fill="#ffffff"/>
+            </svg>
+          </span>
           <span>Free Puzzles</span>
         </button>
-        <button type="button" class="dismiss" title="Hide" aria-label="Hide">✕</button>
+        <button type="button" class="dismiss" title="Hide" aria-label="Hide">×</button>
       </div>
     `;
 
@@ -2622,13 +2904,15 @@
 
     // Load initial toggle settings & listen for live popup toggle flips
     if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-      chrome.storage.local.get(['reviewSettings']).then((stored) => {
+      chrome.storage.local.get(['reviewSettings', 'clgrLoggedInUser']).then((stored) => {
         const s = stored?.reviewSettings || {};
         liveFeatureSettings.spectatorEvalBar = s.spectatorEvalBar !== false;
         liveFeatureSettings.spectatorShowBestMove = s.spectatorShowBestMove !== false;
         liveFeatureSettings.puzzlesEnabled = s.puzzlesEnabled !== false;
-        liveFeatureSettings.evalBarDepth = s.evalBarDepth ?? 18;
-        liveFeatureSettings.useGpu = s.useGpu !== false;
+        liveFeatureSettings.evalBarDepth = normalizeContentEvalBarDepth(s);
+        if (typeof stored?.clgrLoggedInUser === 'string' && stored.clgrLoggedInUser.trim()) {
+          cachedStoredChessComUser = stored.clgrLoggedInUser.trim();
+        }
         syncSpectatorEvalBar();
         syncPuzzlesPageLauncher();
       }).catch(() => {});
@@ -2640,7 +2924,12 @@
       liveFeatureSettings.spectatorEvalBar = next.spectatorEvalBar !== false;
       liveFeatureSettings.spectatorShowBestMove = next.spectatorShowBestMove !== false;
       liveFeatureSettings.puzzlesEnabled = next.puzzlesEnabled !== false;
-      const nextDepth = next.evalBarDepth ?? 18;
+      if (spectatorShadowEls?.bestToggleBtn) {
+        const showBestOn = liveFeatureSettings.spectatorShowBestMove !== false;
+        spectatorShadowEls.bestToggleBtn.classList.toggle('off', !showBestOn);
+        spectatorShadowEls.bestToggleBtn.textContent = showBestOn ? '✓ Best Move' : '○ Best Move';
+      }
+      const nextDepth = normalizeContentEvalBarDepth(next);
       if (nextDepth !== liveFeatureSettings.evalBarDepth) {
         liveFeatureSettings.evalBarDepth = nextDepth;
         lastSpectatorFenSent = null;
@@ -2651,7 +2940,6 @@
           });
         }
       }
-      liveFeatureSettings.useGpu = next.useGpu !== false;
       syncSpectatorEvalBar();
       syncPuzzlesPageLauncher();
     };
@@ -2673,9 +2961,19 @@
         const prevOver = latestMainWorldState?.isGameOver;
         const prevFen = latestMainWorldState?.currentFen;
         const prevFlip = latestMainWorldState?.isFlipped;
+        const prevUser = latestMainWorldState?.loggedInUser;
+        const prevReadOnly = latestMainWorldState?.isReadOnly;
+        const prevMode = latestMainWorldState?.gameMode;
         latestMainWorldState = e.detail;
 
-        if (e.detail.currentFen !== prevFen || e.detail.isFlipped !== prevFlip) {
+        if (
+          e.detail.currentFen !== prevFen ||
+          e.detail.isFlipped !== prevFlip ||
+          e.detail.loggedInUser !== prevUser ||
+          e.detail.isReadOnly !== prevReadOnly ||
+          e.detail.gameMode !== prevMode ||
+          e.detail.isGameOver !== prevOver
+        ) {
           syncSpectatorEvalBar();
         }
         if (!prevOver && e.detail.isGameOver) {
@@ -2684,6 +2982,16 @@
       }
     };
     window.addEventListener('CLGR_MAIN_WORLD_STATE', onMainWorldState);
+
+    const onDocClickCloseSpectatorMenu = (ev) => {
+      if (spectatorShadowEls?.menu && !spectatorShadowEls.menu.classList.contains('hidden')) {
+        const path = typeof ev.composedPath === 'function' ? ev.composedPath() : [];
+        if (!spectatorEvalHost || (!path.includes(spectatorEvalHost) && !spectatorEvalHost.contains(ev.target))) {
+          spectatorShadowEls.menu.classList.add('hidden');
+        }
+      }
+    };
+    document.addEventListener('click', onDocClickCloseSpectatorMenu);
 
     const onRuntimeMessage = (msg, _sender, sendResponse) => {
       if (msg && msg.type === 'EXTRACT_GAME_FOR_POPUP') {
@@ -2704,13 +3012,17 @@
       }
 
       if (msg && msg.type === 'SPECTATOR_EVAL_UPDATE') {
-        if (msg.fen === lastSpectatorFenSent || msg.requestId === activeSpectatorReqId) {
+        if (
+          msg.fen &&
+          msg.fen === lastSpectatorFenSent &&
+          (!msg.requestId || msg.requestId === activeSpectatorReqId)
+        ) {
           latestSpectatorEval = msg;
           const check = checkCurrentPageSpectatorGate();
-          if (check.allowed) {
+          if (check.allowed && check.fen === msg.fen) {
             renderSpectatorEvalVisuals(latestSpectatorEval, check.isFlipped);
             renderSpectatorBoardBestMove(latestSpectatorEval, check.fen, check.boardEl, check.isFlipped);
-          } else {
+          } else if (!check.allowed) {
             unmountSpectatorEvalBar();
           }
         }
@@ -2782,6 +3094,7 @@
         window.removeEventListener('CLGR_MAIN_WORLD_STATE', onMainWorldState);
         window.removeEventListener('resize', onViewportChange);
         window.removeEventListener('scroll', onViewportChange);
+        document.removeEventListener('click', onDocClickCloseSpectatorMenu);
         try {
           if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
             chrome.storage.onChanged.removeListener(onStorageChanged);

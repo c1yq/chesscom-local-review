@@ -37,7 +37,6 @@ const {
 const ChessCore = require(path.join(ROOT, 'src/review/js/chess.js'));
 const ChessAssets = require(path.join(ROOT, 'src/review/js/pieces.js'));
 const ChessSounds = require(path.join(ROOT, 'src/review/js/sounds.js'));
-const GpuEngineModule = require(path.join(ROOT, 'src/review/js/gpu-engine.js'));
 const TablebaseModule = require(path.join(ROOT, 'src/review/js/tablebase.js'));
 const EnginePoolModule = require(path.join(ROOT, 'src/review/js/engine-pool.js'));
 const AnalyzerModule = require(path.join(ROOT, 'src/review/js/analyzer.js'));
@@ -628,6 +627,32 @@ async function runAll() {
       validateSpectatorEvalAllowed({ ...baseSpecCtx, gameMode: null }).allowed,
       true
     );
+    // 11. /game/<id>, logged-out guest spectating named players, and Guest-player block
+    assert.strictEqual(
+      validateSpectatorEvalAllowed({ ...baseSpecCtx, pathname: '/game/123456', gameMode: null }).allowed,
+      true
+    );
+    assert.strictEqual(
+      validateSpectatorEvalAllowed({
+        ...baseSpecCtx,
+        loggedInUser: '',
+        isLoggedOut: true,
+        gameMode: null,
+        hasExplicitSpectatorSignal: false
+      }).allowed,
+      true
+    );
+    assert.strictEqual(
+      validateSpectatorEvalAllowed({
+        ...baseSpecCtx,
+        loggedInUser: '',
+        isLoggedOut: true,
+        whiteUsername: 'Guest981241',
+        gameMode: null,
+        hasExplicitSpectatorSignal: false
+      }).allowed,
+      false
+    );
   });
 
   await test('4,250 Lichess CC0 puzzles dataset, Puzzle Studio DOM IDs, API parser, and alternate Mate-in-1 check are valid', () => {
@@ -699,7 +724,7 @@ async function runAll() {
 
   await test('v1.7.0 QoL & features: isCheck sound, TCN clocks, storage pruning, ECO book continuations, Left Book & My Mistakes extractor', async () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.strictEqual(manifest.version, '2.1.0');
+    assert.strictEqual(manifest.version, '2.4.0');
     assert.ok(manifest.host_permissions.includes('https://explorer.lichess.ovh/*'));
     assert.ok(manifest.content_security_policy.extension_pages.includes('https://explorer.lichess.ovh'));
 
@@ -775,30 +800,69 @@ async function runAll() {
     assert.ok(puzJs.includes('stepSolvedHistoryTo'), 'Expected post-solve move stepping in puzzles.js');
   });
 
-  await test('v1.8.0 Hybrid WebGPU + CPU engine, 7-Piece Syzygy Tablebase, SEE move accuracy & Unlimited Eval Bar depth', async () => {
+  await test('v1.8.0 Pure CPU Stockfish 19 Lite engine, 7-Piece Syzygy Tablebase, SEE move accuracy & Unlimited Eval Bar depth', async () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.strictEqual(manifest.version, '2.1.0');
+    assert.strictEqual(manifest.version, '2.4.0');
     assert.ok(manifest.host_permissions.includes('https://tablebase.lichess.ovh/*'));
     assert.ok(manifest.content_security_policy.extension_pages.includes('https://tablebase.lichess.ovh'));
-    assert.ok(fs.existsSync(path.join(ROOT, 'src/review/lib/gpu-nnue-weights.json')));
+    assert.strictEqual(fs.existsSync(path.join(ROOT, 'src/review/js/gpu-engine.js')), false, 'gpu-engine.js must be removed');
+    assert.strictEqual(fs.existsSync(path.join(ROOT, 'src/review/lib/gpu-nnue-weights.json')), false, 'gpu-nnue-weights.json must be removed');
 
-    // 1. WebGPU shader & GpuChessEngine batch neural co-processor
-    assert.ok(GpuEngineModule.WGSL_FUSED_NNUE_SHADER.includes('@compute @workgroup_size(128)'));
-    assert.ok(GpuEngineModule.WGSL_FUSED_NNUE_SHADER.includes('var<workgroup> sharedH1'));
-    assert.strictEqual(GpuEngineModule.INPUT_DIM, 784);
-    const gpuEngine = new GpuEngineModule.GpuChessEngine();
-    const gpuReady = await gpuEngine.init();
-    assert.strictEqual(typeof gpuReady, 'boolean');
-    assert.ok(gpuEngine.weights && gpuEngine.weights.W1.length === 784 * 128);
-    assert.strictEqual(gpuEngine.packedWeights.length, 104740, 'Expected single packed f32 weight buffer (<=3 storage bindings)');
-    const wWinFen = '4k3/8/8/8/8/8/3Q4/4K3 w - - 0 1';
-    const bWinFen = '4k3/3q4/8/8/8/8/8/4K3 w - - 0 1';
-    const gpuMap = await gpuEngine.evaluateBatch([wWinFen, bWinFen, ChessCore.START_FEN]);
-    assert.strictEqual(gpuMap.size, 3);
-    const wEval = gpuMap.get(wWinFen);
-    const bEval = gpuMap.get(bWinFen);
-    assert.ok(wEval.whiteEp > bEval.whiteEp + 0.25, `Expected White-up-Queen (${wEval.whiteEp}) >> Black-up-Queen (${bEval.whiteEp})`);
-    assert.ok(Array.isArray(wEval.wdl) && wEval.wdl.length === 3);
+    // 1. Real StockfishUciWorker handles rapid stop() -> analyze() without UCI _ignoringUntilBestmove freeze
+    const sfModPath = require.resolve(path.join(ROOT, 'src/review/lib/stockfish-19-lite-single.js'));
+    delete require.cache[sfModPath];
+    const sfFactory = require(sfModPath);
+    const PrevWorker = global.Worker;
+    global.Worker = class MockNodeWorker {
+      constructor() {
+        this._terminated = false;
+        this._sf = sfFactory();
+        this.onmessage = null;
+        this.onerror = null;
+        this._sf.listener = (line) => {
+          if (this._terminated) return;
+          setTimeout(() => {
+            if (!this._terminated && this.onmessage) this.onmessage({ data: line });
+          }, 0);
+        };
+      }
+      postMessage(cmd) {
+        if (this._terminated || cmd === 'quit') return;
+        setTimeout(() => {
+          if (!this._terminated) this._sf.processCommand(cmd);
+        }, 0);
+      }
+      terminate() {
+        this._terminated = true;
+        this._sf.terminate();
+      }
+    };
+    const uciWorker = new EnginePoolModule.StockfishUciWorker('mock-sf');
+    try {
+      await uciWorker.init();
+      const firstPromise = uciWorker.analyze(ChessCore.START_FEN, { depth: 'infinite', unlimited: true, multiPv: 1 });
+      await new Promise((r) => setTimeout(r, 80));
+      uciWorker.stop();
+      await firstPromise;
+      const freeQueenFen = '4k3/8/8/3q4/4B3/8/P7/4K3 w - - 0 1';
+      const secondRes = await uciWorker.analyze(freeQueenFen, { depth: 8, multiPv: 1, maxTimeMs: 4000 });
+      assert.ok(secondRes && secondRes.bestMoveUci === 'e4d5', `Expected Bxd5 (e4d5) after stop()->analyze(), got ${secondRes?.bestMoveUci}`);
+      assert.ok(secondRes.depth >= 1, `Expected real Stockfish depth >= 1 after stop(), got ${secondRes.depth}`);
+
+      const fullMoveRes = await uciWorker.analyze(freeQueenFen, {
+        depth: 3,
+        depthUnit: 'moves',
+        multiPv: 1,
+        maxTimeMs: 4000
+      });
+      assert.strictEqual(fullMoveRes.depth, 3, `Expected full-move depth=3, got ${fullMoveRes.depth}`);
+      assert.strictEqual(fullMoveRes.plyDepth, 6, `Expected plyDepth=6 for 3 full moves, got ${fullMoveRes.plyDepth}`);
+      assert.strictEqual(fullMoveRes.moveDepth, 3);
+    } finally {
+      uciWorker.terminate();
+      if (PrevWorker === undefined) delete global.Worker;
+      else global.Worker = PrevWorker;
+    }
 
     // 2. SEE tactical exchange & defended minor piece parity (B=300, N=300 -> zero false hanging/sacrifice)
     assert.strictEqual(ChessCore.PIECE_VALUES.n, 300);
@@ -915,16 +979,17 @@ async function runAll() {
     const contentJs = fs.readFileSync(path.join(ROOT, 'src/content/content.js'), 'utf8');
     assert.ok(reviewHtml.includes('id="eval-depth-chip"') && reviewHtml.includes('id="eval-depth-menu"'));
     assert.ok(reviewHtml.includes('data-depth="infinite"'));
-    assert.ok(popupHtml.includes('id="popup-eval-depth"') && popupHtml.includes('id="popup-use-gpu"'));
+    assert.ok(popupHtml.includes('id="popup-eval-depth"') && !popupHtml.includes('id="popup-use-gpu"'));
     assert.ok(contentJs.includes('depth-chip') && contentJs.includes('depth-menu'));
   });
 
-  await test('v1.9.0 Balanced CPU+GPU scheduler, Spectator Best-Move highlight, Masters Book & Chess.com 91.2/92.4 accuracy parity', async () => {
-    // 1. Parallel CPU+GPU worker scaling (up to 8 cores)
-    const recHybrid = EnginePoolModule.getRecommendedWorkerCount(true);
-    assert.ok(recHybrid >= 2 && recHybrid <= 8, `Expected hybrid auto CPU workers in [2..8], got ${recHybrid}`);
-    const autoPool = new EnginePoolModule.EnginePool({ useGpu: true, workers: 'auto' });
-    assert.ok(autoPool.poolSize >= 2 && autoPool.poolSize <= 8, `Expected auto hybrid poolSize in [2..8], got ${autoPool.poolSize}`);
+  await test('v1.9.0 CPU Worker scaling, Spectator Best-Move highlight, Masters Book & Chess.com 91.2/92.4 accuracy parity', async () => {
+    // 1. Parallel CPU worker scaling (up to 8 cores)
+    const recWorkers = EnginePoolModule.getRecommendedWorkerCount();
+    assert.ok(recWorkers >= 2 && recWorkers <= 8, `Expected auto CPU workers in [2..8], got ${recWorkers}`);
+    const autoPool = new EnginePoolModule.EnginePool({ workers: 'auto' });
+    assert.ok(autoPool.poolSize >= 2 && autoPool.poolSize <= 8, `Expected auto poolSize in [2..8], got ${autoPool.poolSize}`);
+    assert.strictEqual(autoPool.engineLabel, 'Stockfish 19 Lite');
 
     // 2. Spectator Best-Move square highlight & Chess.com arrow overlay (both normal & flipped)
     const knightSvg = buildSpectatorBestMoveOverlaySvgMarkup('g1f3', false);
@@ -1047,35 +1112,12 @@ async function runAll() {
     assert.ok(blackBenchAcc > whiteBenchAcc, `Expected Black (${blackBenchAcc}) > White (${whiteBenchAcc})`);
   });
 
-  await test('v2.0.0 In-shader WGSL 2-ply + quiescence GPU engine, pipelined CPU+GPU scheduler & crisp 2x/SVG graphics', async () => {
-    // 1. Compact 68-i32 board packing & in-shader WGSL move-gen + quiescence + NNUE kernel
-    assert.strictEqual(GpuEngineModule.BOARD_STRIDE, 68);
-    assert.ok(GpuEngineModule.WGSL_FUSED_NNUE_SHADER.includes('fn addCandidateReply'));
-    assert.ok(GpuEngineModule.WGSL_FUSED_NNUE_SHADER.includes('fn smallestAttackerValOnSq'));
-    assert.ok(GpuEngineModule.WGSL_FUSED_NNUE_SHADER.includes('itemOffset'));
+  await test('v2.0.0 Crisp 2x piece sprites, vector dark-mode figurines, Coach SVG, Bezier curve & CSS styling', async () => {
+    // 1. Auto CPU worker cap <= 8 parallel workers
+    const cpuWorkers = EnginePoolModule.getRecommendedWorkerCount();
+    assert.ok(cpuWorkers >= 2 && cpuWorkers <= 8, `Expected Auto CPU workers in [2..8], got ${cpuWorkers}`);
 
-    const packedStart = GpuEngineModule.packBoardState(new ChessCore.ChessGame(ChessCore.START_FEN));
-    assert.strictEqual(packedStart.length, 68);
-    assert.strictEqual(packedStart[60], 6, 'Expected White King (+6) on e1 (sq 60)');
-    assert.strictEqual(packedStart[4], -6, 'Expected Black King (-6) on e8 (sq 4)');
-    assert.strictEqual(packedStart[64], 1, 'Expected sideToMove = +1 (White)');
-    assert.strictEqual(packedStart[65], 15, 'Expected full KQkq castling mask = 15');
-
-    // 2. Subtree search identifies obvious best move (capturing undefended Queen) & flags isClearMove
-    const gpuEngine = new GpuEngineModule.GpuChessEngine();
-    await gpuEngine.init();
-    const freeQueenFen = '4k3/8/8/3q4/4B3/8/P7/4K3 w - - 0 1';
-    const subMap = await gpuEngine.evaluateSubtrees([freeQueenFen, ChessCore.START_FEN]);
-    assert.strictEqual(subMap.size, 2);
-    const fqSub = subMap.get(freeQueenFen);
-    assert.ok(fqSub && fqSub.bestMoveUci === 'e4d5', `Expected GPU subtree search to pick Bxd5 (e4d5), got ${fqSub?.bestMoveUci}`);
-    assert.strictEqual(fqSub.isClearMove, true, 'Expected winning free Queen capture to be marked isClearMove for CPU offload');
-
-    // 3. Hybrid Auto CPU worker cap <= 8 parallel workers
-    const hybWorkers = EnginePoolModule.getRecommendedWorkerCount(true);
-    assert.ok(hybWorkers >= 2 && hybWorkers <= 8, `Expected hybrid Auto CPU workers in [2..8], got ${hybWorkers}`);
-
-    // 4. 2x HiDPI 300px piece srcset, vector dark-mode figurines, Coach mood SVG & monotone Bezier eval curve
+    // 2. 2x HiDPI 300px piece srcset, vector dark-mode figurines, Coach mood SVG & monotone Bezier eval curve
     const defaultUrls = ChessAssets.buildPieceUrlMapForSet('neo');
     const wpHtml = ChessAssets.getPieceHtml('P', defaultUrls);
     assert.ok(wpHtml.includes('/300/wp.png 2x'), `Expected 2x HiDPI 300px srcset in piece HTML: ${wpHtml}`);
@@ -1092,36 +1134,64 @@ async function runAll() {
     const curve = ChessAssets.buildMonotoneEvalSvgPath([[0, 40], [100, 14], [200, 62], [400, 20]], 400, 80);
     assert.ok(curve.linePath.includes(' C ') && curve.areaPath.includes(' C '), 'Expected smooth cubic Bezier segments');
 
-    // 5. CSS & Overview 1:1 Chess.com checks (borderless #312e2b Black boxes & #403d39 eval graph)
+    // 3. CSS & Overview 1:1 Chess.com checks (borderless #312e2b Black boxes & #403d39 eval graph)
     const reviewCss = fs.readFileSync(path.join(ROOT, 'src/review/review.css'), 'utf8');
     assert.ok(reviewCss.includes('.drag-piece-ghost') && reviewCss.includes('.chess-figurine-svg'));
     assert.ok(reviewCss.includes('background: #403d39;'));
   });
 
-  await test('v2.1.0 WGSL uniformity, WebGL2 GPGPU fallback, fast Book/TB pre-prune, lifecycle fixes & HTML escaping', async () => {
-    // 1. WGSL strict uniformity checks (no wgReplyCount in loop header, no `if (rp == 0u)` barrier)
-    const wgsl = GpuEngineModule.WGSL_FUSED_NNUE_SHADER;
-    assert.ok(!/for\s*\([^)]*totalEvalStates/.test(wgsl), 'WGSL loop bound must come from <uniform> params, not wgReplyCount');
-    assert.ok(!/for\s*\([^)]*wgReplyCount/.test(wgsl), 'WGSL loop bound must not depend on non-uniform workgroup variable');
-    assert.ok(!wgsl.includes('if (rp == 0u)'), 'Unrolled Layer 2 must not contain conditional barrier on rp');
-    assert.ok(wgsl.includes('let loopBound = select(1u'), 'Expected uniform loopBound in WGSL shader');
+  await test('v2.2.0 Pure CPU Stockfish, zero GPU code, Eval Bar mate fill/signs, Watch route & HTML escaping', async () => {
+    // 1. Ensure ZERO GPU references or obsolete GPU files remain in src/
+    const srcFilesToScan = [];
+    const walkSrc = (dir) => {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) walkSrc(full);
+        else if (/\.(js|html|css)$/.test(ent.name) && !ent.name.startsWith('stockfish-')) srcFilesToScan.push(full);
+      }
+    };
+    walkSrc(path.join(ROOT, 'src'));
+    for (const fp of srcFilesToScan) {
+      const txt = fs.readFileSync(fp, 'utf8');
+      assert.ok(!/(useGpu|gpuEngine|webgpu|webgl2|gpuActive)/i.test(txt), `Unexpected GPU reference in ${path.relative(ROOT, fp)}`);
+    }
 
-    // 2. WebGL2 (#version 300 es) zero-extension hardware GPGPU fallback present
-    const gpuSrc = fs.readFileSync(path.join(ROOT, 'src/review/js/gpu-engine.js'), 'utf8');
-    assert.ok(gpuSrc.includes('#version 300 es') && gpuSrc.includes('_initWebGl2Backend') && gpuSrc.includes('_dispatchWebGl2Boards'));
+    // 2. Service worker Watch-tab allowance (/play/online blocked unless isWatchTabActive) & additional spectator routes
+    assert.strictEqual(isBlockedSpectatorTabUrl('https://www.chess.com/play/online'), true);
+    assert.strictEqual(isBlockedSpectatorTabUrl('https://www.chess.com/play/online', { isWatchTabActive: true }), false);
+    assert.strictEqual(isBlockedSpectatorTabUrl('https://www.chess.com/game/123456'), false);
+    assert.strictEqual(isBlockedSpectatorTabUrl('https://www.chess.com/tournament/live/1'), false);
+    assert.strictEqual(isBlockedSpectatorTabUrl('https://www.chess.com/play/arena/1'), false);
 
-    // 3. Service worker waitForOffscreenReady returns false when never ponged + OFFSCREEN_IDLE_MS + OPEN_REVIEW_STUDIO catch
+    const contentSrc = fs.readFileSync(path.join(ROOT, 'src/content/content.js'), 'utf8');
+    assert.ok(
+      contentSrc.includes("host.className = 'clgr-spectator-eval-host'") &&
+      contentSrc.includes("host.style.setProperty('position', 'fixed', 'important')"),
+      'Expected inline fixed-positioning failsafe on .clgr-spectator-eval-host'
+    );
+
+    // 3. Service worker waitForOffscreenReady returns false when never ponged + OFFSCREEN_IDLE_MS
     const timedOutReady = await waitForOffscreenReady(2, async () => null);
     assert.strictEqual(timedOutReady, false, 'Expected waitForOffscreenReady to return false on ping timeout');
     const swSrc = fs.readFileSync(path.join(ROOT, 'src/background/service-worker.js'), 'utf8');
     assert.ok(OFFSCREEN_IDLE_MS === 45000 && swSrc.includes('bumpOffscreenIdleTimer(OFFSCREEN_IDLE_MS)'));
     assert.ok(swSrc.includes('setTrackedSpectatorTabId') && swSrc.includes('sender.id !== chrome.runtime.id'));
 
-    // 4. HTML escaping in review-app.js & puzzles.js + safe DOM setAvatarContent
+    // 4. HTML escaping + Eval Bar unsigned labels & Best Move ON/OFF toggles
+    const reviewHtml = fs.readFileSync(path.join(ROOT, 'src/review/review.html'), 'utf8');
     const reviewSrc = fs.readFileSync(path.join(ROOT, 'src/review/js/review-app.js'), 'utf8');
+    const popupHtml = fs.readFileSync(path.join(ROOT, 'src/popup/popup.html'), 'utf8');
+    const popupJs = fs.readFileSync(path.join(ROOT, 'src/popup/popup.js'), 'utf8');
     const puzSrc = fs.readFileSync(path.join(ROOT, 'src/puzzles/puzzles.js'), 'utf8');
     assert.ok(reviewSrc.includes('function escapeHtml(') && reviewSrc.includes("document.createElement('img')"));
+    assert.ok(reviewSrc.includes('.replace(/^[+-]/, \'\')'), 'Expected unsigned Eval Bar score label formatting');
     assert.ok(puzSrc.includes('function escapeHtml('));
+    const depthMenuIdx = reviewHtml.indexOf('id="eval-depth-menu"');
+    const bestToggleIdx = reviewHtml.indexOf('id="eval-best-move-toggle"');
+    assert.ok(depthMenuIdx !== -1 && bestToggleIdx > depthMenuIdx, 'Expected eval-best-move-toggle inside #eval-depth-menu');
+    assert.ok(reviewSrc.includes('state.settings.showBestMove !== false'), 'Expected Review Studio best-move arrow gated on showBestMove');
+    assert.ok(popupHtml.includes('id="toggle-eval-best-move"'), 'Expected popup Best Move toggle');
+    assert.ok(popupJs.includes('spectatorShowBestMove:') && popupJs.includes('showBestMove:'), 'Expected popup to persist spectatorShowBestMove and showBestMove');
 
     // 5. Fast analyzer Stage 0 pre-prune builds fenHints with isBook (without downgrading shared forced-reply fenAfter)
     let seenOptions = null;
@@ -1184,6 +1254,357 @@ async function runAll() {
       isBookMove: false
     });
     assert.strictEqual(nonMatingCls.key, 'best', `Expected non-mating sacrifice at epBefore>=0.88 to classify as best, got ${nonMatingCls.key}`);
+  });
+
+  await test('v2.3.0 Player Stats (W/L/D, Accuracy, Device, Account Age, All-Time Loader & Popup wiring)', () => {
+    const psJsPath = path.join(ROOT, 'src/content/player-stats.js');
+    const psCssPath = path.join(ROOT, 'src/content/player-stats.css');
+    assert.ok(fs.existsSync(psJsPath), 'Missing src/content/player-stats.js');
+    assert.ok(fs.existsSync(psCssPath), 'Missing src/content/player-stats.css');
+
+    const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
+    const isolatedEntry = manifest.content_scripts.find((cs) => cs.world === 'ISOLATED');
+    assert.ok(isolatedEntry?.js?.includes('src/content/player-stats.js'));
+    assert.ok(isolatedEntry?.css?.includes('src/content/player-stats.css'));
+
+    const swSrc = fs.readFileSync(path.join(ROOT, 'src/background/service-worker.js'), 'utf8');
+    assert.ok(swSrc.includes('src/content/player-stats.js') && swSrc.includes('src/content/player-stats.css'));
+
+    const psSrc = fs.readFileSync(psJsPath, 'utf8');
+    assert.ok(psSrc.includes('data-clgr-ui'), 'Expected data-clgr-ui tagging on injected Player Stats DOM');
+    assert.ok(!/(useGpu|gpuEngine|webgpu|webgl2|gpuActive)/i.test(psSrc));
+
+    const PlayerStats = require(psJsPath);
+    // 1. Settings normalization & fallback defaults
+    const norm = PlayerStats.normalizePlayerStatsSettings({
+      enabled: false,
+      gameModes: ['blitz', 'invalid_mode'],
+      timeInterval: 'bad',
+      scoreOrder: 'wdl',
+      pillSize: 'large',
+      statsStyle: 'pill'
+    });
+    assert.strictEqual(norm.enabled, false);
+    assert.deepStrictEqual(norm.gameModes, ['bullet', 'blitz', 'rapid']);
+    assert.strictEqual(norm.timeInterval, 'last 12 hours');
+    assert.strictEqual(norm.scoreOrder, 'wdl');
+    assert.strictEqual(norm.pillSize, 'large');
+    assert.strictEqual(norm.statsStyle, 'pill');
+
+    // 2. Supported Chess.com routes
+    assert.strictEqual(PlayerStats.isSupportedPlayerStatsPath('/game/live/12345'), true);
+    assert.strictEqual(PlayerStats.isSupportedPlayerStatsPath('/play/online'), true);
+    assert.strictEqual(PlayerStats.isSupportedPlayerStatsPath('/play/arena/42'), true);
+    assert.strictEqual(PlayerStats.isSupportedPlayerStatsPath('/watch'), true);
+    assert.strictEqual(PlayerStats.isSupportedPlayerStatsPath('/puzzles/rated'), false);
+
+    // 3. Result, TimeClass & Hydrate mapping
+    assert.strictEqual(PlayerStats.normalizeResult('WIN'), 'win');
+    assert.strictEqual(PlayerStats.normalizeResult('AGREED_DRAW'), 'draw');
+    assert.strictEqual(PlayerStats.normalizeResult('RESIGNED'), 'loss');
+    assert.strictEqual(PlayerStats.normalizeTimeClass('TIME_CLASS_CLASSICAL'), 'rapid');
+    assert.strictEqual(PlayerStats.normalizeTimeClass('TIME_CLASS_HYPERBULLET'), 'bullet');
+
+    const hydrated = [
+      PlayerStats.hydrateGameEntry({
+        game: {
+          legacyId: 'g1',
+          endedAt: '2026-12-01T10:00:00Z',
+          timeClass: 'TIME_CLASS_BLITZ',
+          chessGame: {
+            whitePlayer: {
+              displayName: 'Hikaru',
+              result: 'WIN',
+              client: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0'
+            },
+            blackPlayer: {
+              displayName: 'OpponentA',
+              result: 'RESIGNED',
+              client: 'Chesscom-iOS (iPhone; iOS 18.1)'
+            }
+          }
+        },
+        analysisMetadata: {
+          whitePlayerMetadata: { accuracy: 94.4 },
+          blackPlayerMetadata: { accuracy: 81.2 }
+        }
+      }),
+      PlayerStats.hydrateGameEntry({
+        game: {
+          legacyId: 'g2',
+          endedAt: '2026-12-01T09:00:00Z',
+          timeClass: 'TIME_CLASS_BLITZ',
+          chessGame: {
+            whitePlayer: { displayName: 'OpponentB', result: 'STALEMATE' },
+            blackPlayer: { displayName: 'Hikaru', result: 'STALEMATE' }
+          }
+        }
+      }),
+      PlayerStats.hydrateGameEntry({
+        game: {
+          legacyId: 'g3',
+          endedAt: '2026-12-01T08:00:00Z',
+          timeClass: 'TIME_CLASS_RAPID',
+          chessGame: {
+            whitePlayer: { displayName: 'OpponentC', result: 'WIN' },
+            blackPlayer: { displayName: 'Hikaru', result: 'CHECKMATE' }
+          }
+        },
+        analysisMetadata: {
+          blackPlayerMetadata: { accuracy: 85.0 }
+        }
+      })
+    ];
+    assert.strictEqual(hydrated[0].mode, 'blitz');
+    const agg = PlayerStats.aggregateWindowStats(hydrated, 'hikaru', ['blitz', 'rapid']);
+    assert.strictEqual(agg.wins, 1);
+    assert.strictEqual(agg.draws, 1);
+    assert.strictEqual(agg.losses, 1);
+    assert.strictEqual(agg.games, 3);
+    assert.strictEqual(agg.analyzedGames, 2);
+    assert.strictEqual(agg.accuracy, 90);
+    assert.strictEqual(agg.device.platform, 'pc');
+    assert.ok(agg.device.details.includes('Windows') && agg.device.details.includes('Chrome'));
+
+    // 4. Device parsing (phone vs pc) & Account Age warnings
+    const phone = PlayerStats.parseClientDevice('ChessCom (iPhone; iOS 18.1; Safari)');
+    assert.strictEqual(phone.platform, 'phone');
+    assert.ok(phone.details.includes('iPhone'));
+
+    const now = Date.UTC(2026, 11, 2);
+    assert.strictEqual(PlayerStats.computeAccountAge(now - 5 * 86400000, now).level, 'critical');
+    assert.strictEqual(PlayerStats.computeAccountAge(now - 45 * 86400000, now).level, 'warning');
+    assert.strictEqual(PlayerStats.computeAccountAge(now - 200 * 86400000, now).level, undefined);
+    assert.strictEqual(PlayerStats.formatRelativeAge(0), 'today');
+    assert.strictEqual(PlayerStats.formatRelativeAge(1), '1 day');
+    assert.strictEqual(PlayerStats.formatRelativeAge(400), '13 months');
+    assert.strictEqual(PlayerStats.formatRelativeAge(800), '2 years');
+
+    // 5. Popup HTML & JS wiring
+    const popupHtml = fs.readFileSync(path.join(ROOT, 'src/popup/popup.html'), 'utf8');
+    const popupJs = fs.readFileSync(path.join(ROOT, 'src/popup/popup.js'), 'utf8');
+    assert.ok(popupHtml.includes('id="toggle-player-stats"') && popupHtml.includes('id="popup-stats-interval"'));
+    assert.ok(popupJs.includes('playerStatsSettings') && popupJs.includes('playerStatsEnabled'));
+
+    // 6. Full-move depth helpers, sleek bottom-right floating UI, Spectator reqId guard & px sizing
+    assert.strictEqual(EnginePoolModule.movesToPlies(18), 36);
+    assert.strictEqual(EnginePoolModule.pliesToMoves(36), 18);
+    const contentCss = fs.readFileSync(path.join(ROOT, 'src/content/content.css'), 'utf8');
+    assert.ok(contentCss.includes('bottom: 16px !important;') && contentCss.includes('right: 16px !important;'));
+    const contentJs = fs.readFileSync(path.join(ROOT, 'src/content/content.js'), 'utf8');
+    assert.ok(contentJs.includes('msg.requestId === activeSpectatorReqId'));
+    const psCss = fs.readFileSync(psCssPath, 'utf8');
+    assert.ok(!/\brem\b/i.test(psCss) && psCss.includes('12px'));
+    assert.ok(psSrc.includes("credentials: 'include'"));
+  });
+
+  await test('v2.4.0: Streaks/Form/Sparkline, H2H, Play vs Stockfish Skill Level, Recent Library & Lichess Export', async () => {
+    const psJsPath = path.join(ROOT, 'src/content/player-stats.js');
+    const psCssPath = path.join(ROOT, 'src/content/player-stats.css');
+    const PlayerStats = require(psJsPath);
+
+    // 1. PlayerStats settings defaults & overrides for v2.4.0 toggles
+    const defNorm = PlayerStats.normalizePlayerStatsSettings({});
+    assert.strictEqual(defNorm.showStreak, true);
+    assert.strictEqual(defNorm.showH2h, true);
+    const customNorm = PlayerStats.normalizePlayerStatsSettings({ showStreak: false, showH2h: false });
+    assert.strictEqual(customNorm.showStreak, false);
+    assert.strictEqual(customNorm.showH2h, false);
+
+    // 2. computeFormAndStreak: hot/cold streaks, chronological recentForm, rating sparkline & score fallback
+    const winStreakGames = [
+      { id: 'w4', endTime: 4000, mode: 'blitz', white: { username: 'Hero', result: 'win', rating: 1542 }, black: { username: 'OppA', result: 'loss', rating: 1510 } },
+      { id: 'w3', endTime: 3000, mode: 'blitz', white: { username: 'OppB', result: 'loss', rating: 1520 }, black: { username: 'Hero', result: 'win', rating: 1534 } },
+      { id: 'w2', endTime: 2000, mode: 'blitz', white: { username: 'Hero', result: 'win', rating: 1526 }, black: { username: 'OppC', result: 'loss', rating: 1500 } },
+      { id: 'w1', endTime: 1000, mode: 'blitz', white: { username: 'OppD', result: 'win', rating: 1515 }, black: { username: 'Hero', result: 'loss', rating: 1518 } }
+    ];
+    const formWin = PlayerStats.computeFormAndStreak(winStreakGames, 'hero', ['blitz', 'rapid']);
+    assert.strictEqual(formWin.streak.type, 'win');
+    assert.strictEqual(formWin.streak.count, 3);
+    assert.strictEqual(formWin.streak.isHot, true);
+    assert.strictEqual(formWin.streak.isCold, false);
+    // Oldest -> newest chronological order so rightmost is latest win
+    assert.deepStrictEqual(formWin.recentForm.map((g) => g.result), ['loss', 'win', 'win', 'win']);
+    assert.strictEqual(formWin.sparkline.kind, 'rating');
+    assert.strictEqual(formWin.sparkline.mode, 'blitz');
+    assert.deepStrictEqual(formWin.sparkline.points, [1518, 1526, 1534, 1542]);
+    assert.strictEqual(formWin.sparkline.delta, 24);
+
+    const lossStreakGames = [
+      { id: 'l3', endTime: 3000, mode: 'rapid', white: { username: 'Hero', result: 'loss' }, black: { username: 'Opp1', result: 'win' } },
+      { id: 'l2', endTime: 2000, mode: 'rapid', white: { username: 'Opp2', result: 'win' }, black: { username: 'Hero', result: 'loss' } },
+      { id: 'l1', endTime: 1000, mode: 'rapid', white: { username: 'Hero', result: 'loss' }, black: { username: 'Opp3', result: 'win' } }
+    ];
+    const formLoss = PlayerStats.computeFormAndStreak(lossStreakGames, 'HERO', ['rapid']);
+    assert.strictEqual(formLoss.streak.type, 'loss');
+    assert.strictEqual(formLoss.streak.count, 3);
+    assert.strictEqual(formLoss.streak.isCold, true);
+    assert.strictEqual(formLoss.sparkline.kind, 'score');
+    assert.deepStrictEqual(formLoss.sparkline.points, [-1, -2, -3]);
+    assert.strictEqual(formLoss.sparkline.delta, -3);
+
+    // 3. computeHeadToHead: exact W/L/D, dedupe by id, newest-first order, self-exclusion
+    const h2hGames = [
+      { id: '101', endTime: 1000, mode: 'blitz', white: { username: 'c1yq', result: 'win' }, black: { username: 'Rival99', result: 'loss' } },
+      { id: '101', endTime: 1000, mode: 'blitz', white: { username: 'c1yq', result: 'win' }, black: { username: 'Rival99', result: 'loss' } },
+      { id: '102', endTime: 2000, mode: 'blitz', white: { username: 'Rival99', result: 'draw' }, black: { username: 'c1yq', result: 'draw' } },
+      { id: '103', endTime: 3000, mode: 'rapid', white: { username: 'Rival99', result: 'win' }, black: { username: 'c1yq', result: 'loss' } },
+      { id: '104', endTime: 4000, mode: 'blitz', white: { username: 'c1yq', result: 'win' }, black: { username: 'OtherUser', result: 'loss' } }
+    ];
+    const h2h = PlayerStats.computeHeadToHead(h2hGames, 'C1YQ', 'rival99');
+    assert.strictEqual(h2h.wins, 1);
+    assert.strictEqual(h2h.draws, 1);
+    assert.strictEqual(h2h.losses, 1);
+    assert.strictEqual(h2h.total, 3);
+    assert.strictEqual(h2h.games.length, 3);
+    assert.strictEqual(h2h.games[0].id, '103');
+    assert.strictEqual(h2h.games[0].url, 'https://www.chess.com/game/live/103');
+    assert.strictEqual(PlayerStats.computeHeadToHead(h2hGames, 'c1yq', 'c1yq').total, 0);
+
+    // 4. PLAY_ENGINE_PRESETS, Skill Level reset & real Stockfish 19 Lite WASM Skill Level 8 test
+    assert.ok(EnginePoolModule.PLAY_ENGINE_PRESETS.casual && EnginePoolModule.PLAY_ENGINE_PRESETS.club);
+    assert.ok(EnginePoolModule.PLAY_ENGINE_PRESETS.advanced && EnginePoolModule.PLAY_ENGINE_PRESETS.max);
+    assert.strictEqual(EnginePoolModule.PLAY_ENGINE_PRESETS.max.skillLevel, 20);
+    const poolSrc = fs.readFileSync(path.join(ROOT, 'src/review/js/engine-pool.js'), 'utf8');
+    assert.ok(poolSrc.includes('configuredSkillLevel') && poolSrc.includes('setoption name Skill Level value'));
+
+    const sfModPath = require.resolve(path.join(ROOT, 'src/review/lib/stockfish-19-lite-single.js'));
+    delete require.cache[sfModPath];
+    const sfFactory = require(sfModPath);
+    const PrevWorker = global.Worker;
+    global.Worker = class MockNodeWorkerSkill {
+      constructor() {
+        this._terminated = false;
+        this._sf = sfFactory();
+        this.onmessage = null;
+        this.onerror = null;
+        this._sf.listener = (line) => {
+          if (this._terminated) return;
+          setTimeout(() => {
+            if (!this._terminated && this.onmessage) this.onmessage({ data: line });
+          }, 0);
+        };
+      }
+      postMessage(cmd) {
+        if (this._terminated || cmd === 'quit') return;
+        setTimeout(() => {
+          if (!this._terminated) this._sf.processCommand(cmd);
+        }, 0);
+      }
+      terminate() {
+        this._terminated = true;
+        this._sf.terminate();
+      }
+    };
+    const pool = new EnginePoolModule.EnginePool({ stockfishPath: 'mock-sf' });
+    try {
+      const casualRes = await pool.analyzeSingle(ChessCore.START_FEN, {
+        depth: 6,
+        depthUnit: 'plies',
+        skillLevel: 8,
+        multiPv: 1,
+        maxTimeMs: 3000
+      });
+      assert.ok(casualRes && /^[a-h][1-8][a-h][1-8]/.test(casualRes.bestMoveUci), `Expected legal move at Skill Level 8, got ${casualRes?.bestMoveUci}`);
+      assert.strictEqual(pool.liveWorker.configuredSkillLevel, 8);
+      assert.strictEqual(pool.cache.size, 0, 'Custom Skill Level evaluations must not pollute analysis cache');
+
+      const fullRes = await pool.analyzeSingle(ChessCore.START_FEN, {
+        depth: 6,
+        depthUnit: 'plies',
+        multiPv: 1,
+        maxTimeMs: 3000
+      });
+      assert.ok(fullRes && /^[a-h][1-8][a-h][1-8]/.test(fullRes.bestMoveUci));
+      assert.strictEqual(pool.liveWorker.configuredSkillLevel, 20, 'Expected Skill Level reset to 20 for standard analysis');
+      assert.ok(pool.cache.size >= 1, 'Expected standard full-strength evaluation to cache cleanly');
+    } finally {
+      pool.terminateAll();
+      if (PrevWorker === undefined) delete global.Worker;
+      else global.Worker = PrevWorker;
+    }
+
+    // 5. DOM ID alignment across review.html & review-app.js + v2.4.0 UI markers
+    const reviewHtml = fs.readFileSync(path.join(ROOT, 'src/review/review.html'), 'utf8');
+    const reviewJs = fs.readFileSync(path.join(ROOT, 'src/review/js/review-app.js'), 'utf8');
+    const reviewHtmlIds = new Set(Array.from(reviewHtml.matchAll(/id="([^"]+)"/g), (m) => m[1]));
+    const reviewJsIds = Array.from(reviewJs.matchAll(/getElementById\('([^']+)'\)/g), (m) => m[1]);
+    assert.deepStrictEqual(
+      reviewJsIds.filter((id) => !reviewHtmlIds.has(id)),
+      [],
+      'Found getElementById IDs in review-app.js missing from review.html'
+    );
+    for (const reqId of [
+      'play-engine-banner',
+      'btn-play-vs-engine',
+      'btn-open-lichess',
+      'btn-overview-lichess',
+      'btn-header-library',
+      'recent-filter-bar'
+    ]) {
+      assert.ok(reviewHtmlIds.has(reqId), `Expected #${reqId} in review.html`);
+    }
+
+    // 6. 30-game slice + plyDepth forwarding in service-worker.js, zero rem & viewport clamp in player-stats.css,
+    // numeric H2H URL / Unix-seconds hydrateGameEntry, banner placement in review.html, and popup startup order
+    const swSrc = fs.readFileSync(path.join(ROOT, 'src/background/service-worker.js'), 'utf8');
+    assert.ok(swSrc.includes('.slice(0, 30)'), 'Expected 30-game recentGames buffer in service-worker.js');
+    assert.ok(swSrc.includes('plyDepth: message.plyDepth'), 'Expected plyDepth forwarding in SPECTATOR_EVAL_UPDATE');
+
+    const psCss = fs.readFileSync(psCssPath, 'utf8');
+    assert.ok(!/\brem\b/i.test(psCss), 'player-stats.css must not use rem units');
+    assert.ok(psCss.includes('max-height: calc(100vh - 16px)'), 'Expected tooltip viewport max-height clamp');
+
+    const psSrc = fs.readFileSync(psJsPath, 'utf8');
+    assert.ok(psSrc.includes('settings.showH2h !== false'), 'Expected tooltip to gate H2H on showH2h');
+    assert.ok(psSrc.includes('win.innerHeight - tr.height - 8'), 'Expected tooltip bottom viewport clamp');
+
+    const nonNumH2h = PlayerStats.computeHeadToHead(
+      [{ id: 'uuid-abc', endTime: 5000, mode: 'blitz', white: { username: 'c1yq', result: 'win' }, black: { username: 'Rival99', result: 'loss' } }],
+      'c1yq',
+      'Rival99'
+    );
+    assert.strictEqual(nonNumH2h.games[0].url, '', 'Non-numeric H2H game ID must not produce broken /game/live URL');
+
+    const unixSecHydrated = PlayerStats.hydrateGameEntry({
+      game: {
+        legacyId: '777',
+        endedAt: 1700000000,
+        timeClass: 'TIME_CLASS_BLITZ',
+        chessGame: {
+          whitePlayer: { displayName: 'A', result: 'WIN' },
+          blackPlayer: { displayName: 'B', result: 'RESIGNED' }
+        }
+      }
+    });
+    assert.strictEqual(unixSecHydrated.endTime, 1700000000000, 'Expected Unix-seconds endedAt to scale to ms');
+
+    assert.ok(reviewHtmlIds.has('active-mode-banners'), 'Expected #active-mode-banners container in review.html');
+    const bannersIdx = reviewHtml.indexOf('id="active-mode-banners"');
+    const coachWrapIdx = reviewHtml.indexOf('id="coach-section-wrap"');
+    const playBannerIdx = reviewHtml.indexOf('id="play-engine-banner"');
+    assert.ok(
+      bannersIdx !== -1 && coachWrapIdx !== -1 && playBannerIdx > bannersIdx && playBannerIdx < coachWrapIdx,
+      'Expected #play-engine-banner inside #active-mode-banners before #coach-section-wrap'
+    );
+
+    const popupSrc = fs.readFileSync(path.join(ROOT, 'src/popup/popup.js'), 'utf8');
+    assert.ok(
+      /await\s+loadQuickSettings\(\);\s*await\s+inspectCurrentChessComTab\(\);/.test(popupSrc),
+      'Expected popup to await loadQuickSettings() before inspectCurrentChessComTab()'
+    );
+
+    const walkSrc = (dir) => {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) walkSrc(full);
+        else if (/\.(js|html|css)$/.test(ent.name) && !ent.name.startsWith('stockfish-')) {
+          const txt = fs.readFileSync(full, 'utf8');
+          assert.ok(!/(useGpu|gpuEngine|webgpu|webgl2|gpuActive)/i.test(txt), `Unexpected GPU ref in ${full}`);
+        }
+      }
+    };
+    walkSrc(path.join(ROOT, 'src'));
   });
 
   if (failed > 0) {

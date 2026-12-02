@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Chess.com Local Game Review",
-  "version": "2.1.0",
-  "description": "Local Chess.com Game Review, Spectator Eval Bar, 7-Piece Tablebase & Free Puzzles powered by Stockfish 19 + WebGPU.",
+  "version": "2.4.0",
+  "description": "Local Chess.com Game Review, Play vs Stockfish, Player Stats (W/L/D, Streaks, Sparkline & H2H), Spectator Eval Bar & Free Puzzles.",
   "permissions": [
     "storage",
     "unlimitedStorage",
@@ -37,10 +37,12 @@
       ],
       "js": [
         "src/review/js/chess.js",
-        "src/content/content.js"
+        "src/content/content.js",
+        "src/content/player-stats.js"
       ],
       "css": [
-        "src/content/content.css"
+        "src/content/content.css",
+        "src/content/player-stats.css"
       ],
       "run_at": "document_idle",
       "world": "ISOLATED"

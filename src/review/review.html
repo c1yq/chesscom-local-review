@@ -37,13 +37,15 @@
           <div class="board-row-center">
             <!-- Vertical Evaluation Bar + Live Settable Depth (including Unlimited ∞) -->
             <div id="eval-bar-wrap" class="eval-bar-wrap">
-              <button id="eval-depth-chip" type="button" class="eval-depth-chip" title="Click to set Eval Bar depth">d16</button>
+              <button id="eval-depth-chip" type="button" class="eval-depth-chip" title="Click to set Eval Bar depth (full moves)">d8</button>
               <div id="eval-depth-menu" class="eval-depth-menu hidden">
-                <button type="button" class="eval-depth-opt" data-depth="14">d14</button>
-                <button type="button" class="eval-depth-opt active" data-depth="18">d18</button>
-                <button type="button" class="eval-depth-opt" data-depth="22">d22</button>
-                <button type="button" class="eval-depth-opt" data-depth="26">d26</button>
+                <button type="button" class="eval-depth-opt" data-depth="8">d8 · 8m</button>
+                <button type="button" class="eval-depth-opt" data-depth="12">d12 · 12m</button>
+                <button type="button" class="eval-depth-opt" data-depth="14">d14 · 14m</button>
+                <button type="button" class="eval-depth-opt active" data-depth="18">d18 · 18m</button>
                 <button type="button" class="eval-depth-opt" data-depth="infinite">∞ Unlimited</button>
+                <div class="eval-depth-sep"></div>
+                <button id="eval-best-move-toggle" type="button" class="eval-best-toggle">✓ Best Move</button>
               </div>
               <div id="eval-bar" class="eval-bar" title="Click to set depth">
                 <div id="eval-bar-black" class="eval-fill-black"></div>
@@ -133,11 +135,18 @@
               </svg>
               <span id="sidebar-title-text">Game Review</span>
             </div>
-            <button id="btn-header-switch-analysis" type="button" class="header-right-search-btn" title="Switch to Self Analysis" aria-label="Self Analysis">
-              <svg viewBox="0 0 24 24" width="18" height="18">
-                <path d="M10.5 3a7.5 7.5 0 104.65 13.38l4.73 4.74 1.77-1.77-4.74-4.73A7.5 7.5 0 0010.5 3zm0 2.5a5 5 0 110 10 5 5 0 010-10zM10 8v2H8v1.5h2v2h1.5v-2h2V10h-2V8H10z" fill="currentColor"/>
-              </svg>
-            </button>
+            <div class="header-right-actions">
+              <button id="btn-header-library" type="button" class="header-right-search-btn" title="Recent Reviews Library" aria-label="Recent Reviews Library">
+                <svg viewBox="0 0 24 24" width="18" height="18">
+                  <path d="M4 6a2 2 0 012-2h4l2 2h6a2 2 0 012 2v10a2 2 0 01-2 2H6a2 2 0 01-2-2V6z" fill="currentColor"/>
+                </svg>
+              </button>
+              <button id="btn-header-switch-analysis" type="button" class="header-right-search-btn" title="Switch to Self Analysis" aria-label="Self Analysis">
+                <svg viewBox="0 0 24 24" width="18" height="18">
+                  <path d="M10.5 3a7.5 7.5 0 104.65 13.38l4.73 4.74 1.77-1.77-4.74-4.73A7.5 7.5 0 0010.5 3zm0 2.5a5 5 0 110 10 5 5 0 010-10zM10 8v2H8v1.5h2v2h1.5v-2h2V10h-2V8H10z" fill="currentColor"/>
+                </svg>
+              </button>
+            </div>
           </div>
 
           <!-- 3 Icon+Label Sub-Tabs (Shown in Analysis Mode, matching Picture 2) -->
@@ -176,6 +185,35 @@
             <p>Unlocks automatically as soon as your match ends.</p>
           </div>
         </header>
+
+        <!-- Shared Active Mode Banners (Visible in BOTH Review & Analysis tabs) -->
+        <div id="active-mode-banners" class="active-mode-banners">
+          <!-- Variation Banner -->
+          <div id="variation-banner" class="banner-alert variation hidden">
+            <span id="variation-message">Exploring variation</span>
+            <button id="btn-back-to-game" class="banner-link">Back to Game</button>
+          </div>
+
+          <!-- Play vs Stockfish Banner -->
+          <div id="play-engine-banner" class="banner-alert play-engine hidden">
+            <div class="play-engine-top">
+              <span id="play-engine-status">Playing White vs Stockfish</span>
+              <select id="play-engine-level" class="play-engine-select" aria-label="Stockfish strength">
+                <option value="casual">Casual (~1000)</option>
+                <option value="club" selected>Club (~1500)</option>
+                <option value="advanced">Advanced (~2000)</option>
+                <option value="max">Max (SF19)</option>
+              </select>
+            </div>
+            <div class="play-engine-actions">
+              <button id="btn-play-engine-undo" type="button" class="banner-link">Undo</button>
+              <button id="btn-play-engine-hint" type="button" class="banner-link">Hint</button>
+              <button id="btn-play-engine-swap" type="button" class="banner-link">Swap Side</button>
+              <button id="btn-play-engine-reset" type="button" class="banner-link">Restart</button>
+              <button id="btn-exit-play-engine" type="button" class="banner-link">Exit</button>
+            </div>
+          </div>
+        </div>
 
         <!-- Coach Speech Bubble Section (Shown in Review Tab) -->
         <div id="coach-section-wrap" class="coach-section">
@@ -219,6 +257,10 @@
                   <svg viewBox="0 0 16 16" width="11" height="11"><path d="M8 2.5A5.5 5.5 0 1013.5 8h-1.8A3.7 3.7 0 118 4.3V6.5l3.6-2.9L8 .7v1.8z" fill="currentColor"/></svg>
                   <span>Retry</span>
                 </button>
+                <button id="btn-play-vs-engine" type="button" class="coach-action-btn" title="Play out this position against Stockfish (P)" disabled>
+                  <svg viewBox="0 0 16 16" width="11" height="11"><path d="M5 2h6v2l-1.5 1.5L11 9H5l1.5-3.5L5 4V2zm-1 9h8v2H4v-2z" fill="currentColor"/></svg>
+                  <span>Play vs SF</span>
+                </button>
               </div>
             </div>
           </div>
@@ -236,12 +278,6 @@
               <button id="btn-drill-next" type="button" class="banner-link hidden">Next Mistake →</button>
               <button id="btn-exit-drill" type="button" class="banner-link">Exit</button>
             </div>
-          </div>
-
-          <!-- Variation Banner -->
-          <div id="variation-banner" class="banner-alert variation hidden">
-            <span id="variation-message">Exploring variation</span>
-            <button id="btn-back-to-game" class="banner-link">Back to Game</button>
           </div>
         </div>
 
@@ -272,11 +308,12 @@
                 <div class="pre-engine-spec">
                   <div class="pre-engine-line">
                     <span class="pre-engine-dot"></span>
-                    <strong id="pre-engine-title">Stockfish 19 + WebGPU</strong>
+                    <strong id="pre-engine-title">Stockfish 19 Lite</strong>
                   </div>
-                  <div id="pre-engine-meta" class="pre-engine-meta">Depth 16 · CPU + GPU</div>
+                  <div id="pre-engine-meta" class="pre-engine-meta">Depth 16 · Local CPU</div>
                   <div class="pre-quick-links">
                     <button id="btn-pre-browse" type="button" class="pre-link-btn">Analysis</button>
+                    <button id="btn-pre-library" type="button" class="pre-link-btn">Library</button>
                     <button id="btn-pre-settings" type="button" class="pre-link-btn">Settings</button>
                   </div>
                 </div>
@@ -471,11 +508,16 @@
             <!-- Game Players & Result Sub-Header (Picture 2: "c1yq (1310) - June (75) 1-0" + pencil icon) -->
             <div class="analysis-game-header-bar">
               <span id="analysis-match-title" class="analysis-match-title">White - Black 1-0</span>
-              <button id="btn-edit-pgn" type="button" class="inline-gear-btn" title="Load / Edit PGN">
-                <svg viewBox="0 0 24 24" width="14" height="14">
-                  <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1.003 1.003 0 000-1.42l-2.34-2.34a1.003 1.003 0 00-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z" fill="currentColor"/>
-                </svg>
-              </button>
+              <div class="header-right-actions">
+                <button id="btn-analysis-play-vs-engine" type="button" class="inline-gear-btn" title="Play from current position vs Stockfish (P)" aria-label="Play vs Stockfish">
+                  <svg viewBox="0 0 16 16" width="13" height="13"><path d="M5 2h6v2l-1.5 1.5L11 9H5l1.5-3.5L5 4V2zm-1 9h8v2H4v-2z" fill="currentColor"/></svg>
+                </button>
+                <button id="btn-edit-pgn" type="button" class="inline-gear-btn" title="Load / Edit PGN">
+                  <svg viewBox="0 0 24 24" width="14" height="14">
+                    <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1.003 1.003 0 000-1.42l-2.34-2.34a1.003 1.003 0 00-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z" fill="currentColor"/>
+                  </svg>
+                </button>
+              </div>
             </div>
 
             <!-- Scrollable 2-Column Figurine Move List (Picture 2) -->
@@ -501,7 +543,11 @@
                 <svg viewBox="0 0 16 16" width="12" height="12"><path d="M2.5 3A1.5 1.5 0 014 1.5h8A1.5 1.5 0 0113.5 3v10a1.5 1.5 0 01-1.5 1.5H4A1.5 1.5 0 012.5 13V3zm2.5 2.5a1.25 1.25 0 100 2.5 1.25 1.25 0 000-2.5zM3.8 12.2h8.4l-2.7-3.6-2.1 2.6-1.4-1.7-2.2 2.7z" fill="currentColor"/></svg>
                 <span id="btn-share-summary-label">Share</span>
               </button>
-              <button id="btn-rerun-review" type="button" class="btn-overview-sub" title="Re-run local Stockfish 19 Lite + WebGPU analysis">
+              <button id="btn-overview-lichess" type="button" class="btn-overview-sub" title="Open Game in Lichess Analysis">
+                <svg viewBox="0 0 16 16" width="12" height="12"><path d="M9.5 2H14v4.5h-1.5V4.56L7.53 9.53 6.47 8.47 11.44 3.5H9.5V2zM3.5 4H7v1.5H4v7h7V9h1.5v3.5A1.5 1.5 0 0111 14H4a1.5 1.5 0 01-1.5-1.5v-7A1.5 1.5 0 014 4h-.5z" fill="currentColor"/></svg>
+                <span id="btn-overview-lichess-label">Lichess</span>
+              </button>
+              <button id="btn-rerun-review" type="button" class="btn-overview-sub" title="Re-run local Stockfish 19 Lite analysis">
                 <svg viewBox="0 0 16 16" width="12" height="12"><path d="M8 2.5A5.5 5.5 0 1013.5 8h-1.8A3.7 3.7 0 118 4.3V6.5l3.6-2.9L8 .7v1.8z" fill="currentColor"/></svg>
                 <span>Re-run</span>
               </button>
@@ -558,46 +604,64 @@
     </main>
   </div>
 
-  <!-- Load PGN / Recent & Sample Games Modal -->
+  <!-- Load PGN / Recent Reviews Library Modal -->
   <div id="modal-load" class="modal-backdrop hidden">
-    <div class="modal-dialog">
+    <div class="modal-dialog load-modal-dialog">
       <div class="modal-header">
-        <h2>Load Game / PGN</h2>
+        <h2>Games &amp; PGN Library</h2>
         <button class="modal-close" data-close-modal="modal-load" aria-label="Close">✕</button>
       </div>
+      <div class="load-tabs-bar" role="tablist">
+        <button id="load-tab-btn-recent" type="button" class="load-tab-btn active" data-load-tab="recent">Recent Library</button>
+        <button id="load-tab-btn-import" type="button" class="load-tab-btn" data-load-tab="import">Import PGN &amp; Samples</button>
+      </div>
       <div class="modal-body">
-        <label class="field-label" for="pgn-input">Paste PGN:</label>
-        <textarea id="pgn-input" class="pgn-textarea" rows="6" placeholder="[Event &quot;Live Chess&quot;]&#10;[White &quot;Player1&quot;]&#10;[Black &quot;Player2&quot;]&#10;[Result &quot;1-0&quot;]&#10;&#10;1. e4 e5 2. Nf3 Nc6 ... 1-0"></textarea>
-        <div id="pgn-error" class="form-error hidden"></div>
-        <div class="modal-actions-row">
-          <button id="btn-import-pgn" class="btn-primary-green">Analyze PGN</button>
-        </div>
-
-        <div id="recent-games-wrap" class="hidden">
-          <hr class="modal-divider" />
-          <div class="recent-header-row">
-            <div class="field-label" style="margin:0;">Your Recent Chess.com Games:</div>
-            <span id="recent-stats-bar" class="recent-stats-bar"></span>
+        <div id="load-panel-recent" class="load-tab-panel">
+          <div id="recent-games-wrap">
+            <div class="recent-header-row">
+              <div class="field-label" style="margin:0;">Saved Games (up to 30):</div>
+              <div class="recent-header-right">
+                <span id="recent-stats-bar" class="recent-stats-bar"></span>
+                <button id="btn-clear-recent" type="button" class="recent-clear-btn hidden">Clear All</button>
+              </div>
+            </div>
+            <input id="recent-search-input" type="search" class="recent-search-input" placeholder="Filter by player name, opening, or result..." />
+            <div id="recent-filter-bar" class="recent-filter-bar">
+              <button type="button" class="recent-filter-pill active" data-recent-filter="all">All</button>
+              <button type="button" class="recent-filter-pill" data-recent-filter="reviewed">Reviewed</button>
+              <button type="button" class="recent-filter-pill" data-recent-filter="wins">Wins</button>
+              <button type="button" class="recent-filter-pill" data-recent-filter="losses">Losses</button>
+              <button type="button" class="recent-filter-pill" data-recent-filter="draws">Draws</button>
+            </div>
+            <div id="recent-games-list" class="sample-list recent-games-scroll"></div>
+            <div id="recent-empty-state" class="recent-empty-state hidden">No saved games match yet. Finish a game on Chess.com or paste a PGN in Import!</div>
           </div>
-          <input id="recent-search-input" type="search" class="recent-search-input" placeholder="Filter by player name or result..." />
-          <div id="recent-games-list" class="sample-list"></div>
         </div>
 
-        <hr class="modal-divider" />
-        <div class="field-label">Sample Games:</div>
-        <div class="sample-list">
-          <button class="sample-btn" data-sample="opera">
-            <strong>Morphy's Opera Game (1858)</strong>
-            <span>Sacrifices, pins &amp; a Brilliant queen finish</span>
-          </button>
-          <button class="sample-btn" data-sample="tactical">
-            <strong>Rapid Club Battle (Blunders &amp; Forks)</strong>
-            <span>Great moves, missed tactics &amp; turnaround</span>
-          </button>
-          <button class="sample-btn" data-sample="italian">
-            <strong>Fried Liver / Two Knights Attack</strong>
-            <span>Sharp tactical opening traps</span>
-          </button>
+        <div id="load-panel-import" class="load-tab-panel hidden">
+          <label class="field-label" for="pgn-input">Paste PGN:</label>
+          <textarea id="pgn-input" class="pgn-textarea" rows="6" placeholder="[Event &quot;Live Chess&quot;]&#10;[White &quot;Player1&quot;]&#10;[Black &quot;Player2&quot;]&#10;[Result &quot;1-0&quot;]&#10;&#10;1. e4 e5 2. Nf3 Nc6 ... 1-0"></textarea>
+          <div id="pgn-error" class="form-error hidden"></div>
+          <div class="modal-actions-row">
+            <button id="btn-import-pgn" class="btn-primary-green">Analyze PGN</button>
+          </div>
+
+          <hr class="modal-divider" />
+          <div class="field-label">Sample Games:</div>
+          <div class="sample-list">
+            <button class="sample-btn" data-sample="opera">
+              <strong>Morphy's Opera Game (1858)</strong>
+              <span>Sacrifices, pins &amp; a Brilliant queen finish</span>
+            </button>
+            <button class="sample-btn" data-sample="tactical">
+              <strong>Rapid Club Battle (Blunders &amp; Forks)</strong>
+              <span>Great moves, missed tactics &amp; turnaround</span>
+            </button>
+            <button class="sample-btn" data-sample="italian">
+              <strong>Fried Liver / Two Knights Attack</strong>
+              <span>Sharp tactical opening traps</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -641,28 +705,21 @@
           <div class="settings-form-row">
             <label class="settings-row-label" for="setting-review-engine">Engine</label>
             <select id="setting-review-engine" class="select-input settings-row-control">
-              <option value="sf19" selected>Stockfish 19 Lite + WebGPU</option>
+              <option value="sf19" selected>Stockfish 19 Lite (Local WASM)</option>
             </select>
           </div>
 
           <div class="settings-form-row">
-            <label class="settings-row-label" for="setting-use-gpu">
-              CPU + GPU Hybrid <span id="gpu-status-hint" class="settings-sub-hint"></span>
-            </label>
-            <input id="setting-use-gpu" type="checkbox" class="settings-checkbox" checked />
-          </div>
-
-          <div class="settings-form-row">
             <label class="settings-row-label" for="setting-depth">
-              Review Depth (<span id="setting-depth-val">16</span>)
+              Review Depth (<span id="setting-depth-val">8</span> moves)
             </label>
             <select id="setting-depth" class="select-input settings-row-control">
-              <option value="12">Depth 12 (Fast)</option>
-              <option value="14">Depth 14</option>
-              <option value="16" selected>Depth 16 (Standard)</option>
-              <option value="18">Depth 18 (Deep)</option>
-              <option value="20">Depth 20 (Ultra)</option>
-              <option value="22">Depth 22 (Max)</option>
+              <option value="6">6 moves (Fast · 12p)</option>
+              <option value="8" selected>8 moves (Standard · 16p)</option>
+              <option value="10">10 moves (Deep · 20p)</option>
+              <option value="12">12 moves (Ultra · 24p)</option>
+              <option value="14">14 moves (28p)</option>
+              <option value="18">18 moves (Max · 36p)</option>
             </select>
           </div>
 
@@ -680,10 +737,10 @@
           <div class="settings-form-row">
             <label class="settings-row-label" for="setting-eval-depth">Eval Bar Depth</label>
             <select id="setting-eval-depth" class="select-input settings-row-control">
-              <option value="14">Depth 14</option>
-              <option value="18" selected>Depth 18</option>
-              <option value="22">Depth 22</option>
-              <option value="26">Depth 26</option>
+              <option value="8">8 moves (16p)</option>
+              <option value="12">12 moves (24p)</option>
+              <option value="14">14 moves (28p)</option>
+              <option value="18" selected>18 moves (36p)</option>
               <option value="infinite">Unlimited (∞)</option>
             </select>
           </div>
@@ -782,6 +839,7 @@
 
         <div class="export-actions-grid">
           <button id="btn-copy-annotated-pgn" type="button" class="btn-primary-green">Copy Annotated PGN</button>
+          <button id="btn-open-lichess" type="button" class="btn-secondary">Open in Lichess</button>
           <button id="btn-download-summary-png" type="button" class="btn-secondary">Share Summary PNG</button>
           <button id="btn-download-pgn" type="button" class="btn-secondary">Download .pgn</button>
           <button id="btn-copy-raw-pgn" type="button" class="btn-secondary">Copy Raw PGN</button>
@@ -807,6 +865,7 @@
           <div class="shortcut-row"><kbd>A</kbd><span>Toggle Game Review / Analysis</span></div>
           <div class="shortcut-row"><kbd>K</kbd><span>Jump to Next Key Moment</span></div>
           <div class="shortcut-row"><kbd>R</kbd><span>Retry current mistake</span></div>
+          <div class="shortcut-row"><kbd>P</kbd><span>Play current position vs Stockfish</span></div>
           <div class="shortcut-row"><kbd>S</kbd><span>Show / Stop follow-up line</span></div>
           <div class="shortcut-row"><kbd>M</kbd><span>Mute / Unmute sounds</span></div>
           <div class="shortcut-row"><kbd>Right-Click</kbd><span>Highlight square (Shift=Green, Alt=Blue, Ctrl=Yellow)</span></div>
@@ -822,7 +881,6 @@
   <script src="js/sounds.js"></script>
   <script src="js/tablebase.js"></script>
   <script src="js/commentary.js"></script>
-  <script src="js/gpu-engine.js"></script>
   <script src="js/engine-worker.js"></script>
   <script src="js/engine-pool.js"></script>
   <script src="js/analyzer.js"></script>

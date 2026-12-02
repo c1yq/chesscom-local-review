@@ -1,6 +1,6 @@
-# Chess.com Local Game Review — v2.1.0
+# Chess.com Local Game Review — v2.4.0
 
-A Chrome / Brave / Edge extension (Manifest V3) that gives you a Chess.com-style **Game Review** for any finished Chess.com game, computed **entirely on your own computer** with Stockfish 19. It also adds an evaluation bar (with a best-move arrow) when you **spectate** other people's games, and includes a free puzzle trainer with 4,250 Lichess puzzles.
+A Chrome / Brave / Edge extension (Manifest V3) that gives you a Chess.com-style **Game Review** for any finished Chess.com game, computed **entirely on your own computer** with Stockfish 19 Lite. It also lets you **play out any mistake or position vs Stockfish**, browse up to **30 saved games** with **one-click Lichess export**, see live **Player Stats** badges (recent W/L/D, hot/cold streaks, rating sparklines, Head-to-Head record, analyzed accuracy, device & account age), an evaluation bar (with best-move arrow toggle) when you **spectate** other people's games, and a free puzzle trainer with 4,250 Lichess puzzles.
 
 ---
 
@@ -14,7 +14,7 @@ A Chrome / Brave / Edge extension (Manifest V3) that gives you a Chess.com-style
 6. [How Moves Are Classified](#6-how-moves-are-classified)
 7. [How Accuracy Is Calculated](#7-how-accuracy-is-calculated)
 8. [The Spectator Eval Bar](#8-the-spectator-eval-bar)
-9. [CPU + GPU Hybrid Mode](#9-cpu--gpu-hybrid-mode)
+9. [Multi-Worker CPU Stockfish Engine & Eval Bar](#9-multi-worker-cpu-stockfish-engine--eval-bar)
 10. [Endgame Tablebase and Opening Book](#10-endgame-tablebase-and-opening-book)
 11. [Free Puzzles](#11-free-puzzles)
 12. [Anti-Cheat Protections](#12-anti-cheat-protections)
@@ -43,9 +43,10 @@ A Chrome / Brave / Edge extension (Manifest V3) that gives you a Chess.com-style
 
 | Feature | Where | Description |
 |---|---|---|
-| **Game Review** | New tab (`review.html`) | Full Chess.com-style review: accuracy, move classifications (Brilliant → Blunder), coach comments, eval graph, game rating, key moments. |
-| **Analysis board** | Same tab, "Analysis" sub-tab | Live multi-line Stockfish analysis, opening explorer, tablebase panel, free variations, drag and drop. |
-| **Spectator Eval Bar** | Injected on chess.com | The classic eval bar to the left of the board while you **watch** other people's games, plus a best-move highlight and arrow. |
+| **Game Review** | New tab (`review.html`) | Full Chess.com-style review: accuracy, move classifications (Brilliant → Blunder), coach comments, eval graph, game rating, key moments, **Play vs Stockfish** from any mistake/position (`P`), **Recent Reviews Library** (up to 30 saved games), and **one-click Lichess Analysis export**. |
+| **Analysis board** | Same tab, "Analysis" sub-tab | Live multi-line Stockfish analysis, opening explorer, tablebase panel, free variations, drag and drop, plus Play vs Stockfish at adjustable skill levels (`Casual` → `Max`). |
+| **Spectator Eval Bar** | Injected on chess.com | The classic eval bar to the left of the board while you **watch** other people's games, plus a best-move highlight/arrow and ON/OFF toggle. |
+| **Player Stats** | Injected on chess.com | Shows recent W/L/D record, win/loss streaks (`🔥 3W` / `❄️ 3L`), Head-to-Head (`H2H`) score vs opponent, analyzed-game average accuracy, device icon, and new-account age badges beside players, plus a rich hover/click tooltip with recent form dots, rating sparkline, past H2H games, lifetime records, and on-demand all-time accuracy. |
 | **Free Puzzles** | New tab (`puzzles.html`) | 4,250 bundled Lichess puzzles, rated mode, themes, Puzzle Rush, live Lichess daily puzzle, and puzzles built from your own mistakes. |
 | **Popup** | Toolbar icon | Opens the current finished game in a new tab, and has feature toggles and engine settings. |
 
@@ -72,7 +73,10 @@ chesscom-local-review/
 │   │   ├── content.js             ISOLATED-world script: game extraction, anti-cheat gate,
 │   │   │                          "Game Review" button, Spectator Eval Bar + best-move overlay,
 │   │   │                          theme extraction (board/pieces/sounds)
-│   │   └── content.css            Styles for injected hosts (Shadow DOM isolates the rest)
+│   │   ├── content.css            Styles for injected hosts (Shadow DOM isolates the rest)
+│   │   ├── player-stats.js        Player Stats overlay: recent W/L/D, accuracy, device icon,
+│   │   │                          account age warnings, hover tooltip, all-time accuracy loader
+│   │   └── player-stats.css       Chess.com-matched styles for Player Stats pills & tooltips
 │   │
 │   ├── offscreen/                 Hidden extension page that runs Stockfish for spectating
 │   │   ├── offscreen.html
@@ -86,9 +90,8 @@ chesscom-local-review/
 │   │   ├── js/
 │   │   │   ├── chess.js           Full chess rules engine: move generation, SAN/UCI, FEN, PGN
 │   │   │   │                      parsing, SEE (static exchange evaluation), tactic detectors
-│   │   │   ├── engine-pool.js     Pool of Stockfish WASM workers + UCI parser + GPU integration
+│   │   │   ├── engine-pool.js     Pool of parallel Stockfish WASM workers + UCI parser
 │   │   │   ├── engine-worker.js   Small pure-JS fallback engine (used only if WASM fails)
-│   │   │   ├── gpu-engine.js      WebGPU neural co-processor (WGSL compute shader)
 │   │   │   ├── analyzer.js        Two-pass game analysis, move classification, accuracy,
 │   │   │   │                      game rating, opening-book horizon, mistake-puzzle extraction
 │   │   │   ├── commentary.js      Coach text generator + ECO opening book (~150 lines)
@@ -97,19 +100,17 @@ chesscom-local-review/
 │   │   │   ├── sounds.js          7 Chess.com sound themes + move-sound rules
 │   │   │   └── review-app.js      UI controller (board, eval bar, tabs, modals, export)
 │   │   └── lib/
-│   │       ├── stockfish-19-lite-single.js / .wasm   Stockfish 19 Lite NNUE (WebAssembly)
-│   │       └── gpu-nnue-weights.json                 Quantized weights for the GPU network
+│   │       └── stockfish-19-lite-single.js / .wasm   Stockfish 19 Lite NNUE (WebAssembly)
 │   │
 │   └── puzzles/
 │       ├── puzzles.html / puzzles.css / puzzles.js
 │       └── data/lichess-puzzles.json   4,250 verified Lichess CC0 puzzles, 34 themes
 │
 ├── scripts/                       Developer tools (not needed at runtime)
-│   ├── build-lichess-puzzles.js   Builds/validates the puzzle dataset
-│   └── train-gpu-eval-net.js      Trains the GPU network on Stockfish-labelled positions
+│   └── build-lichess-puzzles.js   Builds/validates the puzzle dataset
 │
 └── tests/
-    └── verify-extension.js        22 automated test suites (run with Node.js)
+    └── verify-extension.js        23 automated test suites (run with Node.js)
 ```
 
 ---
@@ -227,8 +228,8 @@ accuracy = 103.1668 × e^(−0.04354 × winLoss%) − 3.1669      (100 if loss �
 While you **watch** a game on Chess.com:
 
 - An evaluation bar appears to the left of the board, white/black filled like the classic Chess.com bar, with the score shown on the leading side.
-- A **depth chip** above the bar shows the current search depth (`d18`, `d24·∞`, or `GPU` for the instant neural preview).
-- Clicking the chip or the bar opens a menu: **d14 / d18 / d22 / d26 / ∞ Unlimited**, and a **✓ Best Move** toggle.
+- A **depth chip** above the bar shows the current search depth in **full moves** (`d8`, `d18` = 18 full moves / 36 plies, `d14·∞`, or `d..` while searching).
+- Clicking the chip or the bar opens a menu: **d8 · 8m / d12 · 12m / d14 · 14m / d18 · 18m / ∞ Unlimited**, and a **✓ Best Move** toggle.
 - **Best Move highlight:** the origin and destination squares of Stockfish's best move for the side to move are highlighted in green, with a Chess.com-style arrow (L-shaped for knight moves). It disappears the instant a move is played and reappears when the new best move is found. The board orientation (flipped/not flipped) is taken into account.
 - **Unlimited (∞)** keeps searching up to depth 60 (5-minute safety cap per position) and is cancelled immediately when the position changes.
 
@@ -236,19 +237,15 @@ The bar and overlay sit in Shadow DOM hosts with `pointer-events: none` on the o
 
 ---
 
-## 9. CPU + GPU Hybrid Mode & Fast Game Review
+## 9. Multi-Worker CPU Stockfish Engine & Eval Bar
 
-**Stockfish does the CPU alpha-beta search while your GPU runs hardware neural acceleration (WebGPU + automatic WebGL2 fallback):**
+**Pure local CPU WebAssembly execution with Stockfish 19 Lite NNUE:**
 
-- **Why Stockfish itself is CPU-only:** Official Stockfish 19 WASM is a sequential/branching alpha-beta tree search on the CPU; our extension pairs Stockfish with `gpu-engine.js` so your discrete GPU offloads position screening and subtree pre-search.
-- **Dual Hardware GPU Backends (`gpu-engine.js`):**
-  1. **WebGPU (`@compute @workgroup_size(128)`):** Strict WGSL uniform-control-flow in-shader 64-square move generator + 2-ply reply search + 3rd-ply static recapture check + `784 -> 128 -> 32 -> 4` NNUE network.
-  2. **Automatic WebGL2 (`#version 300 es`) GPGPU Fallback:** Runs automatically on desktop GPUs (e.g. NVIDIA GTX 1060 in Brave/Chrome/Edge) even if `navigator.gpu` WebGPU is disabled in browser settings, using core `R32F` weight/board textures and zero-extension `RGBA8` framebuffers.
-- **Fast Review Pipeline (~5x–7x faster):**
-  1. Stage 0 pre-probes ECO/Masters Opening Book & 7-Piece Syzygy Tablebases **before** Stockfish Pass 1 so book, tablebase, forced 1-move, and GPU-decided plies skip slow multi-line searches (`Depth 10, MultiPV = 1, 550ms` cap).
-  2. Competitive plies use up to `8` parallel Stockfish workers (`65%` of logical cores, `Hash = 32 MB`) with `MultiPV = 2` (`2500ms` cap).
-  3. Pass 2 verifies only the top `6` decisive turning points at `+2` plies.
-- If neither WebGPU nor WebGL2 is available, a typed-array CPU fallback runs automatically.
+- **Parallel Workers (`engine-pool.js`):** Spawns up to `8` parallel Stockfish 19 Lite WebAssembly workers (`~75%` of logical CPU cores in Auto mode, `32 MB` hash per worker) for rapid batch reviews without GPU initialization delays.
+- **Fast Review Pipeline:**
+  1. Stage 0 pre-probes ECO/Masters Opening Book and 7-Piece Syzygy Tablebases before Stockfish Pass 1 so book and tablebase positions run quickly at `Depth 10, MultiPV = 1` (`550ms` cap).
+  2. Competitive positions run `MultiPV = 2` (`2500ms` cap), and Pass 2 verifies the top `6` decisive turning points at `+2` plies (up to depth `20`).
+- **Synchronized Live Eval Bar:** Uses strict UCI `stop` / `isready` barriers so stepping rapidly through moves or switching FENs mid-search cleanly cancels the previous job without swallowing subsequent search output, renders full `100%` / `0%` bars on checkmate/forced mate, and formats leading scores cleanly without minus signs.
 
 ---
 
@@ -302,13 +299,17 @@ If any condition fails, the bar and overlay are removed and the engine is stoppe
 | Setting | Default | Effect |
 |---|---|---|
 | Spectator Eval Bar | On | Show eval bar while spectating |
+| Eval Bar Best Move | On | Show or hide the Best Move arrow & tooltip move hint |
+| Player Stats (W/L/D & Acc) | On | Show recent W/L/D, accuracy, device, and account age pills on Chess.com |
+| Stats Period | Last 12 hours | Time window (`6h`, `12h`, `24h`, `3d`, `1w`, `1m`) for inline Player Stats |
 | Free Unlimited Puzzles | On | Show the puzzles button / launcher |
-| Review Depth | 16 | Stockfish depth for Game Review (12–22). Pass 2 uses +2. |
-| Eval Bar Depth | 22 | Target depth for spectating (14–26 or ∞) |
+| Review Depth | 8 moves | Full-move depth for Game Review (`6`–`18` moves, i.e., `12`–`36` plies). Pass 2 verifies turning points `+4` plies. |
+| Eval Bar Depth | 18 moves | Full-move target depth for live/spectator eval (`8`–`18` moves = `16`–`36` plies, or `∞`) |
 | CPU Threads | Auto | Number of parallel Stockfish workers |
-| CPU + GPU Hybrid | On | Enables the WebGPU co-processor and the lower Auto thread count |
 
-**Review page → Settings (gear icon):** engine depth, MultiPV, max time per move, worker count, GPU toggle, eval-bar depth, sounds, auto-open after finishing (off by default), board/piece/sound themes.
+**Player Stats tooltip → Gear icon:** customize `Show accuracy`, `Show device icon`, `Color highlighting`, `Hide own stats`, `Warn about new accounts`, game modes (`Bullet`/`Blitz`/`Rapid`), `W/L/D` vs `W/D/L`, period, pill style (`Pill`/`Box`/`Outline`/`Text`), and size (`S`/`M`/`L`/`XL`). Saved in `chrome.storage.local` under `playerStatsSettings`.
+
+**Review page → Settings (gear icon):** engine depth, MultiPV, max time per move, worker count, eval-bar depth, best-move arrow, sounds, auto-open after finishing (off by default), board/piece/sound themes.
 
 All settings are stored in `chrome.storage.local` under `reviewSettings`.
 
@@ -321,7 +322,7 @@ All settings are stored in `chrome.storage.local` under `reviewSettings`.
 
 | Host | Purpose | Data sent |
 |---|---|---|
-| `chess.com` / `chesscomfiles.com` | Callback API for the current game, board/piece images, sounds | Game ID |
+| `chess.com` / `chesscomfiles.com` | Callback API for the current game, public/archive player stats, board/piece images, sounds | Game ID / player username |
 | `tablebase.lichess.ovh` | Endgame tablebase (≤ 7 pieces only) | FEN of the position |
 | `explorer.lichess.ovh` | Masters opening book / explorer | FEN of opening positions |
 | `lichess.org` | Live daily/online puzzles (only when you use them) | Nothing personal |
@@ -340,7 +341,7 @@ All settings are stored in `chrome.storage.local` under `reviewSettings`.
 node tests/verify-extension.js
 ```
 
-The 20 suites cover anti-cheat gates, PGN/TCN extraction, theme parsing, the chess rules engine, the real Stockfish WASM (solves a mate), UCI parsing, arrow geometry, classification and accuracy maths, SEE and trade handling, tablebase normalisation, the GPU network, the spectator overlay, the opening-book horizon, puzzle dataset integrity, and HTML↔JS DOM-ID consistency.
+The 23 suites cover anti-cheat gates, PGN/TCN extraction, theme parsing, the chess rules engine, the real Stockfish WASM (including rapid `stop()` → `analyze()` synchronization), UCI parsing, arrow geometry, classification and accuracy maths, SEE and trade handling, tablebase normalisation, the spectator overlay, Player Stats calculations/settings, the opening-book horizon, puzzle dataset integrity, and HTML↔JS DOM-ID consistency.
 
 **Syntax-check all files:**
 
@@ -350,7 +351,6 @@ Get-ChildItem src,scripts,tests -Recurse -Filter *.js | ? Name -notlike 'stockfi
 
 **Rebuilding data:**
 - `node scripts/build-lichess-puzzles.js`: rebuilds and validates `lichess-puzzles.json`.
-- `node scripts/train-gpu-eval-net.js`: relabels positions with Stockfish and retrains `gpu-nnue-weights.json`.
 
 **Module pattern:** all core files under `src/review/js/` are UMD modules (`module.exports` in Node, `window.X` in the browser), so the same code runs in the extension and in the tests.
 

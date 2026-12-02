@@ -140,6 +140,7 @@ html, body {
   background: #403d39;
   width: 100%;
   height: 50%;
+  flex-shrink: 0;
   transition: height 0.25s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -547,6 +548,13 @@ html, body {
   flex-shrink: 0;
 }
 
+.header-right-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .header-right-search-btn {
   border: none;
   background: transparent;
@@ -803,6 +811,19 @@ html, body {
   color: #ffffff;
 }
 
+.active-mode-banners {
+  padding: 0 12px;
+  flex-shrink: 0;
+}
+
+.active-mode-banners:not(:has(.banner-alert:not(.hidden))) {
+  display: none;
+}
+
+.active-mode-banners .banner-alert {
+  margin-top: 8px;
+}
+
 .banner-alert {
   margin-top: 8px;
   padding: 7px 10px;
@@ -823,6 +844,40 @@ html, body {
   color: #cbe3f7;
 }
 
+.banner-alert.play-engine {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  background: rgba(129, 182, 76, 0.16);
+  border-color: rgba(129, 182, 76, 0.48);
+  color: #e4f4d2;
+}
+
+.play-engine-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.play-engine-select {
+  background: #23211e;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.play-engine-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
 .banner-link {
   border: none;
   background: transparent;
@@ -831,6 +886,12 @@ html, body {
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
+}
+
+.banner-link:disabled {
+  opacity: 0.4;
+  cursor: default;
+  text-decoration: none;
 }
 
 /* Scrollable Tab Body */
@@ -2024,7 +2085,41 @@ html, body {
   gap: 10px;
 }
 
-/* Recent Games History Search & Stats */
+/* Recent Reviews Library & Modal Tabs */
+.load-modal-dialog {
+  max-width: 540px;
+}
+
+.load-tabs-bar {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  background: #1c1b18;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.load-tab-btn {
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #a8a6a3;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.load-tab-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.load-tab-btn.active {
+  color: #ffffff;
+  border-bottom-color: var(--accent-green);
+  background: rgba(129, 182, 76, 0.08);
+}
+
 .recent-header-row {
   display: flex;
   align-items: center;
@@ -2033,10 +2128,34 @@ html, body {
   margin-bottom: 6px;
 }
 
+.recent-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .recent-stats-bar {
   font-size: 11.5px;
   font-weight: 700;
   color: #95cc5c;
+}
+
+.recent-clear-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #23211e;
+  color: #c3c2c0;
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.recent-clear-btn:hover,
+.recent-clear-btn.is-confirm {
+  background: rgba(250, 65, 45, 0.22);
+  border-color: rgba(250, 65, 45, 0.5);
+  color: #ffb0a8;
 }
 
 .recent-search-input {
@@ -2051,14 +2170,92 @@ html, body {
   box-sizing: border-box;
 }
 
+.recent-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 9px;
+}
+
+.recent-filter-pill {
+  border: 1px solid var(--border-subtle);
+  background: #22201d;
+  color: #a8a6a3;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.recent-filter-pill:hover {
+  color: #ffffff;
+  background: #2e2c28;
+}
+
+.recent-filter-pill.active {
+  background: rgba(129, 182, 76, 0.2);
+  border-color: rgba(129, 182, 76, 0.55);
+  color: #bce88e;
+}
+
+.recent-games-scroll {
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.recent-empty-state {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: #8b8987;
+  background: #1d1c19;
+  border-radius: 6px;
+  border: 1px dashed rgba(255, 255, 255, 0.1);
+}
+
 .recent-game-row {
   display: flex;
   align-items: stretch;
-  gap: 6px;
+  gap: 5px;
 }
 
 .recent-game-row .sample-btn {
   flex: 1;
+  min-width: 0;
+}
+
+.recent-title-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.recent-result-pill {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 800;
+  background: rgba(255, 255, 255, 0.1);
+  color: #d6d4d0;
+}
+
+.recent-result-pill.is-win {
+  background: rgba(129, 182, 76, 0.22);
+  color: #9ee05c;
+}
+
+.recent-result-pill.is-loss {
+  background: rgba(250, 65, 45, 0.2);
+  color: #ff9488;
+}
+
+.recent-result-pill.is-draw {
+  background: rgba(227, 170, 36, 0.2);
+  color: #f3c456;
 }
 
 .recent-acc-row {
@@ -2077,15 +2274,28 @@ html, body {
   color: #95cc5c;
 }
 
+.recent-lichess-btn,
 .recent-delete-btn {
   border: 1px solid var(--border-subtle);
   background: #23211e;
   color: #8b8987;
   border-radius: 6px;
-  padding: 0 10px;
+  padding: 0 9px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: 11.5px;
   font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.recent-lichess-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.recent-delete-btn {
+  font-size: 13px;
 }
 
 .recent-delete-btn:hover {
@@ -2621,15 +2831,16 @@ html, body {
   position: absolute;
   top: 0;
   left: calc(100% + 6px);
-  background: #211f1c;
-  border: 1px solid #484540;
-  border-radius: 6px;
+  background: rgba(33, 31, 28, 0.96);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
   padding: 4px;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 92px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.62);
+  min-width: 96px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.56);
   z-index: 40;
 }
 
@@ -2654,6 +2865,33 @@ html, body {
 .eval-depth-opt.active {
   background: var(--accent-green);
   color: #ffffff;
+}
+
+.eval-depth-sep {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.1);
+  margin: 2px 0;
+}
+
+.eval-best-toggle {
+  border: none;
+  background: transparent;
+  color: #95cc5c;
+  border-radius: 4px;
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.eval-best-toggle.off {
+  color: #9e9c99;
+}
+
+.eval-best-toggle:hover {
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .coach-pills-right {
