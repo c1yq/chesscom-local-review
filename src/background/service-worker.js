@@ -106,7 +106,7 @@ function isBlockedSpectatorTabUrl(url, options = {}) {
       options.isWatchTabActive === true && /^\/play\/online(\/|$)/i.test(p);
     const isAllowedRoute =
       /^\/(watch|tv|events|live|play\/online\/watch|tournament|tournaments|play\/arena)(\/|$)/i.test(p) ||
-      /^\/(game\/(live|daily)|live\/game|daily\/game)\/[^/]+/i.test(p) ||
+      /^\/(game\/(live|daily)|live\/game|daily\/game)(\/|$)/i.test(p) ||
       /^\/game\/\d+(\/|$)/i.test(p) ||
       isWatchOnlineRoute;
     return !isAllowedRoute;
@@ -144,53 +144,61 @@ function computeOrphanedGameStorageKeys(allStorage, recentGames = [], latestGame
   return orphans;
 }
 
+let saveGameWriteQueue = Promise.resolve();
+let saveGameSeq = 0;
+
 /**
  * Persists a validated finished game payload and theme into chrome.storage.local,
  * automatically pruning stale `game_<id>` entries beyond the 30-game recent buffer.
  * @param {object} payload
  * @returns {Promise<string>} gameId
  */
-async function saveFinishedGamePayload(payload) {
-  const gameId = String(Date.now());
-  const allStored = await chrome.storage.local.get(null);
+function saveFinishedGamePayload(payload) {
+  const run = async () => {
+    const gameId = `${Date.now()}_${++saveGameSeq}`;
+    const allStored = await chrome.storage.local.get(null);
 
-  const entry = {
-    ...payload,
-    id: gameId,
-    savedAt: new Date().toISOString()
-  };
-
-  const prevRecent = Array.isArray(allStored.recentGames) ? allStored.recentGames : [];
-  const deduped = prevRecent.filter(
-    (g) =>
-      !(
-        (g.gameSignature && payload.gameSignature && g.gameSignature === payload.gameSignature) ||
-        (g.sourceUrl && payload.sourceUrl && g.sourceUrl === payload.sourceUrl && g.pgn === payload.pgn)
-      )
-  );
-  const recentGames = [entry, ...deduped].slice(0, 30);
-
-  const updates = {
-    latestGame: entry,
-    [`game_${gameId}`]: entry,
-    recentGames
-  };
-
-  if (payload.theme && typeof payload.theme === 'object') {
-    updates.lastSyncedTheme = {
-      ...(allStored.lastSyncedTheme || {}),
-      ...payload.theme
+    const entry = {
+      ...payload,
+      id: gameId,
+      savedAt: new Date().toISOString()
     };
-  }
 
-  await chrome.storage.local.set(updates);
+    const prevRecent = Array.isArray(allStored.recentGames) ? allStored.recentGames : [];
+    const deduped = prevRecent.filter(
+      (g) =>
+        !(
+          (g.gameSignature && payload.gameSignature && g.gameSignature === payload.gameSignature) ||
+          (g.sourceUrl && payload.sourceUrl && g.sourceUrl === payload.sourceUrl && g.pgn === payload.pgn)
+        )
+    );
+    const recentGames = [entry, ...deduped].slice(0, 30);
 
-  const orphanKeys = computeOrphanedGameStorageKeys(allStored, recentGames, entry);
-  if (orphanKeys.length > 0 && chrome.storage.local.remove) {
-    await chrome.storage.local.remove(orphanKeys);
-  }
+    const updates = {
+      latestGame: entry,
+      [`game_${gameId}`]: entry,
+      recentGames
+    };
 
-  return gameId;
+    if (payload.theme && typeof payload.theme === 'object') {
+      updates.lastSyncedTheme = {
+        ...(allStored.lastSyncedTheme || {}),
+        ...payload.theme
+      };
+    }
+
+    await chrome.storage.local.set(updates);
+
+    const orphanKeys = computeOrphanedGameStorageKeys(allStored, recentGames, entry);
+    if (orphanKeys.length > 0 && chrome.storage.local.remove) {
+      await chrome.storage.local.remove(orphanKeys);
+    }
+
+    return gameId;
+  };
+  const task = saveGameWriteQueue.then(run, run);
+  saveGameWriteQueue = task.catch(() => {});
+  return task;
 }
 
 /**
@@ -379,6 +387,7 @@ function forwardSpectatorEvalToTab(message) {
       targetDepth: message.targetDepth,
       bestMoveUci: message.bestMoveUci || null,
       bestMoveSan: message.bestMoveSan,
+      pvUci: Array.isArray(message.pvUci) ? message.pvUci.slice(0, 10) : null,
       done: message.done
     }).catch(() => {});
   }
@@ -462,7 +471,9 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
           : (prev.depthUnit === 'moves' && validEvalMoves.has(parsedEb) ? parsedEb : 18),
         spectatorEvalBar: prev.spectatorEvalBar !== false,
         playerStatsEnabled: prev.playerStatsEnabled !== false,
-        puzzlesEnabled: prev.puzzlesEnabled !== false
+        puzzlesEnabled: prev.puzzlesEnabled !== false,
+        analysisEnabled: prev.analysisEnabled !== false,
+        spectatorExplainMove: prev.spectatorExplainMove !== false
       };
       if (nextSettings.userExplicitAutoOpen !== true) {
         nextSettings.autoOpenOnFinish = false;
@@ -520,14 +531,18 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
               return;
             }
             await setTrackedSpectatorTabId(tabId);
-            chrome.runtime.sendMessage({
-              type: 'OFFSCREEN_EVAL_FEN',
-              tabId,
-              fen: message.fen,
-              requestId: message.requestId || 0,
-              depth: requestedDepth
-            }).catch(() => {});
-            sendResponse({ ok: true });
+            try {
+              await chrome.runtime.sendMessage({
+                type: 'OFFSCREEN_EVAL_FEN',
+                tabId,
+                fen: message.fen,
+                requestId: message.requestId || 0,
+                depth: requestedDepth
+              });
+              sendResponse({ ok: true });
+            } catch (sendErr) {
+              sendResponse({ ok: false, error: sendErr?.message || 'Offscreen delivery failed.' });
+            }
             return;
           }
 
@@ -553,9 +568,16 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
     }
 
     if (message.type === 'STOP_SPECTATOR_EVAL') {
-      stopOffscreenEval();
-      sendResponse({ ok: true });
-      return false;
+      (async () => {
+        const senderTabId = sender?.tab?.id;
+        const trackedTabId = await getTrackedSpectatorTabId();
+        if (typeof senderTabId !== 'number' || trackedTabId === null || senderTabId === trackedTabId) {
+          await setTrackedSpectatorTabId(null);
+          stopOffscreenEval();
+        }
+        sendResponse({ ok: true });
+      })();
+      return true;
     }
 
     if (message.type === 'OFFSCREEN_EVAL_RESULT') {
@@ -643,6 +665,10 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
           }
 
           const stored = await chrome.storage.local.get(['reviewSettings']);
+          if (stored.reviewSettings?.analysisEnabled === false) {
+            sendResponse({ ok: false, disabled: true });
+            return;
+          }
           if (message.autoTriggered) {
             if (!shouldAutoOpenOnFinish(stored.reviewSettings)) {
               sendResponse({ ok: false, skipped: true });
@@ -673,6 +699,10 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
       (async () => {
         try {
           const stored = await chrome.storage.local.get(['reviewSettings']);
+          if (stored.reviewSettings?.analysisEnabled === false) {
+            sendResponse({ ok: false, disabled: true });
+            return;
+          }
           const openMode = resolveOpenMode(stored.reviewSettings);
           await openReviewInterface('', openMode, sender?.tab || null);
           sendResponse({ ok: true });

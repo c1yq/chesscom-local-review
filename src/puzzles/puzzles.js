@@ -75,6 +75,27 @@
   }
 
   /**
+   * Resolves the expected best move (UCI, SAN, from, to) for a puzzle at `moveIndex`
+   * given the current board `fen`.
+   */
+  function getPuzzleBestMoveForStep(puzzle, moveIndex, fen) {
+    if (!puzzle || !Array.isArray(puzzle.moves)) return null;
+    const uci = puzzle.moves[moveIndex];
+    if (!uci || typeof uci !== 'string' || uci.length < 4) return null;
+    const from = uci.slice(0, 2);
+    const to = uci.slice(2, 4);
+    let san = '';
+    if (fen) {
+      try {
+        const g = new ChessGame(fen);
+        const mv = g.move(uci);
+        if (mv) san = mv.san;
+      } catch {}
+    }
+    return { uci, san, from, to };
+  }
+
+  /**
    * Converts a Lichess public REST API payload (`/api/puzzle/daily` or `/api/puzzle/next`)
    * into our canonical puzzle object `{ id, fen, moves, rating, themeNames }`,
    * where `moves[0]` is the opponent's setup move played onto `fen` and `moves[1..]` is the solution!
@@ -144,6 +165,9 @@
       buildPieceUrlMapForSet,
       getPieceSvg,
       getPieceHtml,
+      NIGHT_DARK_BOARD_COLORS,
+      getNightDarkBoardDataUri,
+      buildNightDarkPieceUrlMap,
       getFigurineSvg,
       buildChessComArrowPath
     } = ChessAssets;
@@ -183,6 +207,7 @@
       status: 'solving', // 'solving' | 'wrong' | 'solved' | 'animating'
       hadMistakeOnCurrent: false,
       hintLevel: 0, // 0 = none, 1 = origin square, 2 = full arrow
+      showPostSolveBestMove: false,
 
       selectedSq: null,
       legalTargets: [],
@@ -260,9 +285,11 @@
       puzzleMovesList: document.getElementById('puzzle-moves-list'),
       solvingControls: document.getElementById('solving-controls'),
       postSolveControls: document.getElementById('post-solve-controls'),
+      btnBestMove: document.getElementById('btn-best-move'),
       btnHint: document.getElementById('btn-hint'),
       btnRetry: document.getElementById('btn-retry'),
       btnSolution: document.getElementById('btn-solution'),
+      btnPostBestMove: document.getElementById('btn-post-best-move'),
       btnNextPuzzle: document.getElementById('btn-next-puzzle'),
       btnAnalyzeStockfish: document.getElementById('btn-analyze-stockfish'),
       bestRush3m: document.getElementById('best-rush-3m'),
@@ -312,6 +339,7 @@
     /* -------------------- Synced Chess.com Board, Pieces & Sounds -------------------- */
 
     function applySyncedTheme(themeObj = {}) {
+      state.lastSyncedThemeObj = { ...themeObj };
       let slug = resolveBoardThemeKey(themeObj.boardTheme || state.activeTheme || 'green');
       if (slug === 'green' && themeObj.coordDarkColor) {
         const darkLower = String(themeObj.coordDarkColor).toLowerCase();
@@ -351,10 +379,15 @@
       const soundBtn = document.getElementById('btn-toggle-sound');
       if (soundBtn) soundBtn.style.opacity = state.playSounds !== false ? '1' : '0.4';
 
+      const useNightBoard = state.nightDarkMode === true;
+      if (useNightBoard) {
+        state.activePieceUrls = buildNightDarkPieceUrlMap();
+      }
+
       const rootStyle = document.documentElement.style;
-      rootStyle.setProperty('--sq-light', themeObj.coordLightColor || preset.light);
-      rootStyle.setProperty('--sq-dark', themeObj.coordDarkColor || preset.dark);
-      let hl = themeObj.highlightColor || preset.highlight || 'rgba(255, 255, 51, 0.5)';
+      rootStyle.setProperty('--sq-light', useNightBoard ? NIGHT_DARK_BOARD_COLORS.light : (themeObj.coordLightColor || preset.light));
+      rootStyle.setProperty('--sq-dark', useNightBoard ? NIGHT_DARK_BOARD_COLORS.dark : (themeObj.coordDarkColor || preset.dark));
+      let hl = useNightBoard ? NIGHT_DARK_BOARD_COLORS.highlight : (themeObj.highlightColor || preset.highlight || 'rgba(255, 255, 51, 0.5)');
       if (/^#[0-9a-f]{6}$/i.test(hl)) {
         const r = parseInt(hl.slice(1, 3), 16);
         const g = parseInt(hl.slice(3, 5), 16);
@@ -363,8 +396,9 @@
       }
       rootStyle.setProperty('--sq-highlight', hl);
 
-      if (state.activeBoardImageUrl) {
-        rootStyle.setProperty('--board-bg-image', `url("${state.activeBoardImageUrl}")`);
+      const effectiveBoardImg = useNightBoard ? getNightDarkBoardDataUri() : state.activeBoardImageUrl;
+      if (effectiveBoardImg) {
+        rootStyle.setProperty('--board-bg-image', `url("${effectiveBoardImg}")`);
         els.board.classList.add('has-board-image');
       } else {
         els.board.classList.remove('has-board-image');
@@ -670,11 +704,21 @@
         }
       }
 
-      // Hint arrow (stage 2)
+      // Hint / Best Move arrow (stage 2 while solving, or toggled during post-solve review)
       let arrowPaths = '';
+      let activeArrowUci = null;
       if (state.hintLevel >= 2 && expectedUci && state.status === 'solving') {
-        const from = algebraicToDisplayCoords(expectedUci.slice(0, 2));
-        const to = algebraicToDisplayCoords(expectedUci.slice(2, 4));
+        activeArrowUci = expectedUci;
+      } else if (state.status === 'solved' && state.showPostSolveBestMove && state.currentPuzzle?.moves) {
+        const histIdx = state.reviewHistoryIdx ?? (state.playedSanHistory.length - 1);
+        const targetMoveIdx = histIdx + 1;
+        if (targetMoveIdx >= 0 && targetMoveIdx < state.currentPuzzle.moves.length) {
+          activeArrowUci = state.currentPuzzle.moves[targetMoveIdx];
+        }
+      }
+      if (activeArrowUci && activeArrowUci.length >= 4) {
+        const from = algebraicToDisplayCoords(activeArrowUci.slice(0, 2));
+        const to = algebraicToDisplayCoords(activeArrowUci.slice(2, 4));
         const { d } = buildChessComArrowPath(from.col, from.row, to.col, to.row, { scale: 1.0 });
         if (d) arrowPaths += `<path d="${d}" fill="rgba(150, 188, 75, 0.86)" />`;
       }
@@ -787,6 +831,13 @@
         };
         els.promoChoices.appendChild(btn);
       }
+      els.promoOverlay.onclick = (ev) => {
+        if (ev.target === els.promoOverlay) {
+          els.promoOverlay.classList.add('hidden');
+          state.pendingPromoFrom = null;
+          state.pendingPromoTo = null;
+        }
+      };
       els.promoOverlay.classList.remove('hidden');
     }
 
@@ -888,6 +939,7 @@
       const clamped = Math.max(-1, Math.min(state.playedSanHistory.length - 1, targetIdx));
       const prevIdx = state.reviewHistoryIdx ?? (state.playedSanHistory.length - 1);
       state.reviewHistoryIdx = clamped;
+      state.showPostSolveBestMove = false;
       feedbackOverlay = null;
 
       if (clamped < 0) {
@@ -998,12 +1050,14 @@
       els.promoOverlay.classList.add('hidden');
       state.currentPuzzle = puzzle;
       state.currentFen = puzzle.fen;
+      state.puzzleStartFenAfterSetup = null;
       state.moveIndex = 0;
       state.playedSanHistory = [];
       state.reviewHistoryIdx = null;
       state.status = 'animating';
       state.hadMistakeOnCurrent = false;
       state.hintLevel = 0;
+      state.showPostSolveBestMove = false;
       state.selectedSq = null;
       state.legalTargets = [];
       lastHighlightSquares = null;
@@ -1290,6 +1344,40 @@
       renderBoard();
     }
 
+    function showBestMove() {
+      if (!state.currentPuzzle || !state.currentFen) return;
+
+      if (state.status === 'solving') {
+        const best = getPuzzleBestMoveForStep(state.currentPuzzle, state.moveIndex, state.currentFen);
+        if (!best) return;
+        state.hadMistakeOnCurrent = true;
+        state.hintLevel = 2;
+        const moveText = best.san ? `${best.san} (${best.from}→${best.to})` : `${best.from}→${best.to}`;
+        setBanner('prompt', '🎯', 'Best Move Revealed', `Play ${moveText} to solve the puzzle.`);
+        renderBoard();
+        return;
+      }
+
+      if (state.status === 'solved' && state.playedSanHistory.length > 0) {
+        const curHistIdx = state.reviewHistoryIdx ?? (state.playedSanHistory.length - 1);
+        // If at the final ply of the puzzle, step back 1 ply so we can highlight the winning move arrow
+        if (curHistIdx + 1 >= state.currentPuzzle.moves.length && state.playedSanHistory.length >= 2) {
+          stepSolvedHistoryTo(state.playedSanHistory.length - 2);
+          state.showPostSolveBestMove = true;
+        } else {
+          state.showPostSolveBestMove = !state.showPostSolveBestMove;
+        }
+        const activeHistIdx = state.reviewHistoryIdx ?? (state.playedSanHistory.length - 1);
+        const targetIdx = activeHistIdx + 1;
+        const best = getPuzzleBestMoveForStep(state.currentPuzzle, targetIdx, state.currentFen);
+        if (state.showPostSolveBestMove && best) {
+          const moveText = best.san ? `${best.san} (${best.from}→${best.to})` : `${best.from}→${best.to}`;
+          setBanner('prompt', '🎯', 'Best Move Shown', `Best move from this position: ${moveText}`);
+        }
+        renderBoard();
+      }
+    }
+
     function playOutSolution() {
       if (!state.currentPuzzle || state.status === 'solved') return;
       const sid = ++state.puzzleSessionId;
@@ -1436,11 +1524,14 @@
       }
 
       state.liveApiBusy = true;
+      const reqMode = state.mode;
+      const reqSessionId = state.puzzleSessionId;
       els.liveApiNote.textContent = `Fetching live puzzle from lichess.org/api/puzzle/${endpoint}...`;
       try {
         const res = await fetch(`https://lichess.org/api/puzzle/${endpoint}`, {
           headers: { Accept: 'application/json' }
         });
+        if (state.mode !== reqMode || state.puzzleSessionId !== reqSessionId) return;
         if (res.status === 429) {
           state.liveApiCooldownUntil = Date.now() + 60000;
           throw new Error('HTTP 429 rate limit (cooling down 60s)');
@@ -1449,6 +1540,7 @@
           throw new Error(`HTTP ${res.status}`);
         }
         const data = await res.json();
+        if (state.mode !== reqMode || state.puzzleSessionId !== reqSessionId) return;
         const parsed = parseLichessApiPuzzleJson(data);
         if (!parsed) {
           throw new Error('Could not parse live puzzle PGN');
@@ -1456,6 +1548,7 @@
         els.liveApiNote.textContent = `Loaded live Lichess ${endpoint === 'daily' ? 'Daily ' : ''}Puzzle #${parsed.id} (Rating ${parsed.rating})!`;
         loadPuzzleObject(parsed);
       } catch (err) {
+        if (state.mode !== reqMode || state.puzzleSessionId !== reqSessionId) return;
         els.liveApiNote.textContent = `Offline / API fallback (${err.message}) — loaded verified local CC0 puzzle.`;
         loadPuzzleObject(pickNextLocalPuzzle());
       } finally {
@@ -1544,6 +1637,7 @@
       if (stored.reviewSettings && stored.reviewSettings.playSounds === false) {
         state.playSounds = false;
       }
+      state.nightDarkMode = stored.reviewSettings?.nightDarkMode === true;
       if (Array.isArray(stored.myMistakePuzzles)) {
         state.mistakePuzzles = stored.myMistakePuzzles;
       }
@@ -1562,17 +1656,23 @@
         applySyncedTheme({ boardTheme: 'green', pieceSet: 'neo', soundTheme: 'default' });
       }
 
-      // Load bundled 4,250 Lichess CC0 puzzles
-      const res = await fetch('data/lichess-puzzles.json');
-      const bank = await res.json();
-      state.bankThemes = bank.themes || [];
-      state.bankPuzzles = (bank.puzzles || []).map(([id, fen, movesStr, rating, themeIdxArr]) => ({
-        id,
-        fen,
-        moves: movesStr.split(' '),
-        rating,
-        themeNames: (themeIdxArr || []).map((idx) => state.bankThemes[idx]).filter(Boolean)
-      }));
+      // Load bundled 4,250 Lichess CC0 puzzles (guarded so UI listeners still bind on error)
+      try {
+        const res = await fetch('data/lichess-puzzles.json');
+        const bank = await res.json();
+        state.bankThemes = bank.themes || [];
+        state.bankPuzzles = (bank.puzzles || []).map(([id, fen, movesStr, rating, themeIdxArr]) => ({
+          id,
+          fen,
+          moves: movesStr.split(' '),
+          rating,
+          themeNames: (themeIdxArr || []).map((idx) => state.bankThemes[idx]).filter(Boolean)
+        }));
+      } catch (err) {
+        console.warn('[CLGR Puzzles] Failed to load local puzzle bank:', err);
+        state.bankThemes = [];
+        state.bankPuzzles = [];
+      }
 
       els.bankCountPill.textContent = state.bankPuzzles.length.toLocaleString();
       populateThemeDropdown();
@@ -1636,11 +1736,15 @@
       document.getElementById('btn-fetch-daily').addEventListener('click', () => fetchLiveLichessPuzzle('daily'));
       document.getElementById('btn-fetch-online-next').addEventListener('click', () => fetchLiveLichessPuzzle('next'));
 
+      if (els.btnBestMove) els.btnBestMove.addEventListener('click', showBestMove);
+      if (els.btnPostBestMove) els.btnPostBestMove.addEventListener('click', showBestMove);
       els.btnHint.addEventListener('click', showHint);
       els.btnSolution.addEventListener('click', playOutSolution);
       els.btnRetry.addEventListener('click', () => {
-        if (state.puzzleStartFenAfterSetup && state.moveIndex === 1) {
-          retryFromMistake(state.puzzleStartFenAfterSetup);
+        if (state.status !== 'failed') return;
+        const retryFen = state.moveIndex === 1 ? state.puzzleStartFenAfterSetup : state.currentFen;
+        if (retryFen) {
+          retryFromMistake(retryFen);
         }
       });
 
@@ -1678,6 +1782,14 @@
         soundManager.setEnabled(state.playSounds);
         document.getElementById('btn-toggle-sound').style.opacity = state.playSounds ? '1' : '0.4';
         if (state.playSounds) soundManager.play('move-self');
+        try {
+          if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+            const cur = await storageGet(['reviewSettings']);
+            await storageSet({
+              reviewSettings: { ...(cur.reviewSettings || {}), playSounds: state.playSounds }
+            });
+          }
+        } catch {}
       });
 
       document.getElementById('btn-theme-settings').addEventListener('click', () => {
@@ -1693,57 +1805,78 @@
 
       window.addEventListener('mousemove', (e) => {
         if (!state.dragFromSq) return;
-        const dx = e.clientX - state.dragStartClientX;
-        const dy = e.clientY - state.dragStartClientY;
-        if (!state.isPointerDragging && Math.hypot(dx, dy) >= 4) {
-          state.isPointerDragging = true;
-          const originSqEl = els.boardGrid.querySelector(`[data-sq="${state.dragFromSq}"]`);
+        const dx = e.clientX - state.dragStartX;
+        const dy = e.clientY - state.dragStartY;
+        if (!state.dragMoved && Math.hypot(dx, dy) >= 4) {
+          state.dragMoved = true;
+          clearDragGhost();
+          const originSqEl = els.board?.querySelector(`[data-sq="${state.dragFromSq}"]`);
           const originPiece = originSqEl?.querySelector('.piece-wrap');
           if (originPiece) originPiece.classList.add('dragging-origin');
-          if (state.dragPieceCode) {
+          if (state.dragPieceChar && els.board) {
             const ghost = document.createElement('div');
             ghost.className = 'drag-piece-ghost';
-            const boardRect = els.boardGrid.getBoundingClientRect();
+            const boardRect = els.board.getBoundingClientRect();
             const sqSize = Math.max(36, Math.round(boardRect.width / 8));
             ghost.style.width = `${sqSize}px`;
             ghost.style.height = `${sqSize}px`;
-            ghost.innerHTML = getPieceHtml(state.dragPieceCode, state.pieceImageUrls);
+            ghost.innerHTML = getPieceHtml(state.dragPieceChar, state.activePieceUrls);
             document.body.appendChild(ghost);
-            dragGhostEl = ghost;
+            state.dragGhostEl = ghost;
           }
         }
-        if (state.isPointerDragging && dragGhostEl) {
-          dragGhostEl.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0) translate(-50%, -50%)`;
+        if (state.dragMoved && state.dragGhostEl) {
+          state.dragGhostEl.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0) translate(-50%, -50%) scale(1.08)`;
         }
-      });
+      }, { passive: true });
 
       window.addEventListener('mouseup', () => {
         state.rightDragFrom = null;
         if (state.dragFromSq) {
           clearDragGhost();
           state.dragFromSq = null;
-          state.dragPieceCode = null;
+          state.dragPieceChar = null;
+          state.dragMoved = false;
         }
       });
 
       window.addEventListener('keydown', (e) => {
         if (['SELECT', 'INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const lower = e.key.toLowerCase();
         if (e.key === 'Escape') {
           els.modalTheme.classList.add('hidden');
           els.promoOverlay.classList.add('hidden');
           clearUserDrawings();
-        } else if (e.key === 'ArrowLeft' && state.status === 'solved') {
+          return;
+        }
+        if (els.modalTheme && !els.modalTheme.classList.contains('hidden')) return;
+        if (e.key === 'ArrowLeft' && state.status === 'solved') {
           e.preventDefault();
           stepSolvedHistoryTo((state.reviewHistoryIdx ?? (state.playedSanHistory.length - 1)) - 1);
         } else if (e.key === 'ArrowRight' && state.status === 'solved') {
           e.preventDefault();
           stepSolvedHistoryTo((state.reviewHistoryIdx ?? (state.playedSanHistory.length - 1)) + 1);
-        } else if ((e.key === 'Enter' || e.key === ' ') && state.status === 'solved') {
+        } else if (e.key === 'Home' && state.status === 'solved') {
+          e.preventDefault();
+          stepSolvedHistoryTo(0);
+        } else if (e.key === 'End' && state.status === 'solved') {
+          e.preventDefault();
+          stepSolvedHistoryTo(state.playedSanHistory.length - 1);
+        } else if ((e.key === 'Enter' || e.key === ' ' || lower === 'n') && state.status === 'solved') {
           e.preventDefault();
           els.btnNextPuzzle.click();
-        } else if (e.key.toLowerCase() === 'h' && state.status === 'solving') {
+        } else if (lower === 'h' && state.status === 'solving') {
           showHint();
-        } else if (e.key.toLowerCase() === 'f') {
+        } else if (lower === 'b' || lower === 'v') {
+          showBestMove();
+        } else if (lower === 'r' && state.status === 'failed') {
+          els.btnRetry.click();
+        } else if (lower === 's' && state.status === 'solving') {
+          playOutSolution();
+        } else if (lower === 'm') {
+          document.getElementById('btn-toggle-sound')?.click();
+        } else if (lower === 'f') {
           state.isFlipped = !state.isFlipped;
           renderBoard();
         }
@@ -1755,6 +1888,14 @@
           if (changes.lastSyncedTheme?.newValue) {
             applySyncedTheme(changes.lastSyncedTheme.newValue);
             renderBoard();
+          }
+          if (changes.reviewSettings?.newValue) {
+            const nextNight = changes.reviewSettings.newValue.nightDarkMode === true;
+            if (state.nightDarkMode !== nextNight) {
+              state.nightDarkMode = nextNight;
+              applySyncedTheme(state.lastSyncedThemeObj || { boardTheme: state.activeTheme, pieceSet: state.activePieceSet });
+              renderBoard();
+            }
           }
           if (Array.isArray(changes.myMistakePuzzles?.newValue)) {
             state.mistakePuzzles = changes.myMistakePuzzles.newValue;
@@ -1775,6 +1916,7 @@
   return {
     THEME_LABELS,
     evaluatePuzzleUserMove,
+    getPuzzleBestMoveForStep,
     parseLichessApiPuzzleJson
   };
 });

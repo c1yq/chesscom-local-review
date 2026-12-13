@@ -462,15 +462,16 @@
       if (!cssVal || cssVal === 'none') return null;
       const s = String(cssVal).trim();
       const m = s.match(/url\(["']?([^"')]+)["']?\)/i);
-      if (m) return m[1].trim() || null;
-      if (/^https?:\/\//i.test(s)) return s;
-      return null;
+      const url = m ? (m[1] || '').trim() : (/^https?:\/\//i.test(s) ? s : null);
+      if (!url || /^data:/i.test(url)) return null;
+      return url;
     };
 
     const cssVars = { ...cachedFetchedThemeVars };
 
     const styles = Array.from(doc?.querySelectorAll?.('style') || []);
     for (const st of styles) {
+      if (st.id === 'clgr-night-mode-style' || st.getAttribute?.('data-clgr-ui') === 'true') continue;
       const cssText = st.textContent || '';
       Object.assign(cssVars, parseThemeCssVariables(cssText));
 
@@ -525,14 +526,17 @@
       if (slugMatch) boardTheme = slugMatch[1].toLowerCase();
     }
 
-    if (cssVars['--theme-board-style-coordinate-color-light']) {
-      coordLightColor = cssVars['--theme-board-style-coordinate-color-light'];
-    }
-    if (cssVars['--theme-board-style-coordinate-color-dark']) {
-      coordDarkColor = cssVars['--theme-board-style-coordinate-color-dark'];
-    }
-    if (cssVars['--theme-board-style-highlight-color']) {
-      highlightColor = cssVars['--theme-board-style-highlight-color'];
+    const isNightDomActive = doc?.documentElement?.getAttribute?.('data-clgr-night') === 'true';
+    if (!isNightDomActive) {
+      if (cssVars['--theme-board-style-coordinate-color-light']) {
+        coordLightColor = cssVars['--theme-board-style-coordinate-color-light'];
+      }
+      if (cssVars['--theme-board-style-coordinate-color-dark']) {
+        coordDarkColor = cssVars['--theme-board-style-coordinate-color-dark'];
+      }
+      if (cssVars['--theme-board-style-highlight-color']) {
+        highlightColor = cssVars['--theme-board-style-highlight-color'];
+      }
     }
     if (cssVars['--theme-background-color']) {
       const bgCol = cssVars['--theme-background-color'];
@@ -1656,9 +1660,30 @@
   let liveFeatureSettings = {
     spectatorEvalBar: true,
     spectatorShowBestMove: true,
+    autoWatchGames: false,
+    nightDarkMode: false,
     puzzlesEnabled: true,
+    analysisEnabled: true,
+    spectatorExplainMove: true,
     evalBarDepth: 18
   };
+  let spectatorExplainHost = null;
+  let spectatorExplainKey = '';
+  let spectatorSwingHost = null;
+  let spectatorSwingTimer = null;
+  let prevSpectatorSettledEval = null;
+  let spectatorBlockedForSig = null;
+  let autoWatchActiveGameId = null;
+  let nightModeStyleEl = null;
+  let autoWatchHost = null;
+  let autoWatchInitialTimer = null;
+  let autoWatchPollTimer = null;
+  let autoWatchPollCount = 0;
+  let autoWatchPollInFlight = false;
+  let autoWatchCancelledForGame = null;
+  let autoWatchFollowedPlayer = null;
+  let autoWatchNavigated = false;
+  const autoWatchUuidCache = new Map();
   let spectatorEvalHost = null;
   let spectatorShadowEls = null;
   let spectatorBoardOverlayHost = null;
@@ -1806,7 +1831,7 @@
           pointer-events: none;
         }
       </style>
-      <svg viewBox="0 0 800 800" aria-hidden="true"></svg>
+      <svg viewBox="0 0 800 800" preserveAspectRatio="none" aria-hidden="true"></svg>
     `;
 
     document.body.appendChild(host);
@@ -1815,18 +1840,71 @@
     return spectatorOverlaySvg;
   }
 
+  function getExactBoardGridRect(boardEl) {
+    if (!boardEl || typeof boardEl.getBoundingClientRect !== 'function') return null;
+    const innerBoard =
+      boardEl.matches?.('wc-chess-board, chess-board')
+        ? boardEl
+        : (boardEl.querySelector?.('wc-chess-board, chess-board, .board') || boardEl);
+
+    const gridLayer =
+      innerBoard.querySelector?.('svg.coordinates, .board, canvas') ||
+      innerBoard.shadowRoot?.querySelector?.('svg.coordinates, .board, canvas') ||
+      null;
+
+    if (gridLayer && typeof gridLayer.getBoundingClientRect === 'function') {
+      const gRect = gridLayer.getBoundingClientRect();
+      if (gRect.width >= 140 && gRect.height >= 140 && Math.abs(gRect.width - gRect.height) <= 16) {
+        return {
+          left: gRect.left,
+          top: gRect.top,
+          width: gRect.width,
+          height: gRect.height,
+          bottom: gRect.bottom,
+          right: gRect.right
+        };
+      }
+    }
+
+    const rect = innerBoard.getBoundingClientRect();
+    let padLeft = 0;
+    let padTop = 0;
+    let padRight = 0;
+    let padBottom = 0;
+    try {
+      const cs = window.getComputedStyle(innerBoard);
+      padLeft = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.borderLeftWidth) || 0);
+      padTop = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.borderTopWidth) || 0);
+      padRight = (parseFloat(cs.paddingRight) || 0) + (parseFloat(cs.borderRightWidth) || 0);
+      padBottom = (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+    } catch {}
+
+    const width = Math.max(0, rect.width - padLeft - padRight);
+    const height = Math.max(0, rect.height - padTop - padBottom);
+    const left = rect.left + padLeft;
+    const top = rect.top + padTop;
+    return {
+      left,
+      top,
+      width,
+      height,
+      right: left + width,
+      bottom: top + height
+    };
+  }
+
   function positionSpectatorBoardOverlay(boardEl) {
     if (!spectatorBoardOverlayHost || !boardEl) return;
-    const rect = boardEl.getBoundingClientRect();
-    if (rect.width < 140 || rect.height < 140 || rect.bottom < 0 || rect.top > window.innerHeight) {
+    const rect = getExactBoardGridRect(boardEl);
+    if (!rect || rect.width < 140 || rect.height < 140 || rect.bottom < 0 || rect.top > window.innerHeight) {
       spectatorBoardOverlayHost.style.setProperty('display', 'none', 'important');
       return;
     }
     spectatorBoardOverlayHost.style.setProperty('display', 'block', 'important');
-    spectatorBoardOverlayHost.style.setProperty('left', `${Math.round(rect.left)}px`, 'important');
-    spectatorBoardOverlayHost.style.setProperty('top', `${Math.round(rect.top)}px`, 'important');
-    spectatorBoardOverlayHost.style.setProperty('width', `${Math.round(rect.width)}px`, 'important');
-    spectatorBoardOverlayHost.style.setProperty('height', `${Math.round(rect.height)}px`, 'important');
+    spectatorBoardOverlayHost.style.setProperty('left', `${rect.left.toFixed(2)}px`, 'important');
+    spectatorBoardOverlayHost.style.setProperty('top', `${rect.top.toFixed(2)}px`, 'important');
+    spectatorBoardOverlayHost.style.setProperty('width', `${rect.width.toFixed(2)}px`, 'important');
+    spectatorBoardOverlayHost.style.setProperty('height', `${rect.height.toFixed(2)}px`, 'important');
   }
 
   function renderSpectatorBoardBestMove(evalData, currentFen, boardEl, isFlipped) {
@@ -1836,9 +1914,11 @@
         spectatorBoardOverlayHost = null;
         spectatorOverlaySvg = null;
       }
+      removeSpectatorExplanation();
       return;
     }
 
+    renderSpectatorExplanation(evalData, currentFen);
     const svg = ensureSpectatorBoardOverlayDom();
     positionSpectatorBoardOverlay(boardEl);
 
@@ -1850,29 +1930,506 @@
     svg.innerHTML = buildSpectatorBestMoveOverlaySvgMarkup(evalData.bestMoveUci, isFlipped);
   }
 
-  function findPrimaryBoardElement() {
-    const candidates = Array.from(
-      document.querySelectorAll(
-        'wc-chess-board, chess-board, #board-single, #board-layout-chessboard .board, .board-layout-chessboard, #board-layout-chessboard, .board'
-      )
-    );
-    let best = null;
-    let bestArea = 0;
-    for (const el of candidates) {
-      if (!isVisible(el)) continue;
-      const rect = el.getBoundingClientRect();
-      if (rect.width < 150 || rect.height < 150) continue;
-      // Prefer near-square 8x8 board boxes over wide layout containers
-      if (Math.abs(rect.width - rect.height) > 64) continue;
-      const area = rect.width * rect.height;
-      if (area > bestArea) {
-        bestArea = area;
-        best = el;
+  /**
+   * Explains WHY `uci` is the engine's best move by replaying Stockfish's principal
+   * variation (`evalData.pvUci`) and describing the idea, the follow-up plan, the
+   * expected continuation and the outcome. Pure heuristic using ChessCore helpers.
+   * @param {string} fen
+   * @param {string} uci
+   * @param {{cp?: number, mate?: number|null, pvUci?: string[]}} evalData Scores are White-perspective.
+   * @returns {{ san: string, idea: string, plan: string, line: string, outcome: string, text: string } | null}
+   */
+  function explainBestMoveText(fen, uci, evalData = {}) {
+    const Ctor = ChessLib && ChessLib.ChessGame;
+    if (!Ctor || !fen || !uci) return null;
+    const NAMES = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+    const VALS = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 99 };
+    const CENTER = new Set(['d4', 'e4', 'd5', 'e5']);
+    const first = String(uci).toLowerCase();
+    const rawPv =
+      Array.isArray(evalData.pvUci) && String(evalData.pvUci[0]).toLowerCase() === first
+        ? evalData.pvUci.slice(0, 9).map((u) => String(u).toLowerCase())
+        : [first];
+
+    try {
+      const game = new Ctor(fen);
+      const mover = game.turn;
+      const fenParts = String(fen).split(' ');
+      const startFullmove = parseInt(fenParts[5], 10) || 1;
+      const startMat = game.getMaterialInfo();
+      const whoOf = (c) => (c === 'w' ? 'White' : 'Black');
+      const steps = [];
+
+      for (let idx = 0; idx < rawPv.length; idx++) {
+        const side = game.turn;
+        const opp = side === 'w' ? 'b' : 'w';
+        const legal = game.legalMoves().find((m) => m.uci === rawPv[idx]);
+        if (!legal) break;
+        const piece = String(game.board[legal.from]).toLowerCase();
+        const ownHang = game.getHangingPieces(side).map((h) => h.sq);
+        const oppHang = new Set(game.getHangingPieces(opp).map((h) => h.sq));
+        const oppPins = new Set(game.getPinnedPieces(opp).map((p) => p.sq));
+        const rookFileOpen = (fileIdx) => {
+          let own = 0;
+          let any = 0;
+          for (let r = 0; r < 8; r++) {
+            const p = game.board[r * 8 + fileIdx];
+            if (p && String(p).toLowerCase() === 'p') {
+              any++;
+              if ((p === p.toUpperCase()) === (side === 'w')) own++;
+            }
+          }
+          return any === 0 ? 'open' : own === 0 ? 'semi' : null;
+        };
+        const fileKind = piece === 'r' || piece === 'q' ? rookFileOpen(legal.to % 8) : null;
+        const prevCaptureSq = steps.length && steps[steps.length - 1].res.captured ? steps[steps.length - 1].res.to : null;
+
+        const res = game.move(rawPv[idx]);
+        if (!res) break;
+
+        const name = NAMES[piece];
+        const clauses = [];
+        const posClauses = [];
+
+        if (res.isCheckmate) clauses.push('delivers checkmate');
+        if (res.captured) {
+          const cap = String(res.captured).toLowerCase();
+          const capName = NAMES[cap] || 'piece';
+          const defended = game.getAttackers(res.toSq, opp).length > 0;
+          if (prevCaptureSq === res.to) clauses.push(`recaptures the ${capName} on ${res.to}`);
+          else if (!defended) clauses.push(`wins the undefended ${capName} on ${res.to}`);
+          else if ((VALS[cap] || 0) >= (VALS[piece] || 0)) clauses.push(`takes the ${capName} on ${res.to}, and the exchange favors ${whoOf(side)}`);
+          else clauses.push(`takes the ${capName} on ${res.to}`);
+        }
+        if (res.promotion) clauses.push(`promotes to a ${NAMES[String(res.promotion).toLowerCase()] || 'queen'}`);
+        if (res.isCastle) clauses.push('castles, tucking the king away and bringing the rook into play');
+
+        if (!res.isCheckmate) {
+          const forks = game.getForkedTargets(res.toSq, side);
+          if (forks.length >= 2 && game.seeCaptureGain(res.toSq, opp) < 100) {
+            clauses.push(`forks the ${forks[0].name} on ${forks[0].sq} and the ${forks[1].name} on ${forks[1].sq}`);
+          }
+          const sk = game.getSkeweredTargets(res.toSq, side);
+          if (sk) clauses.push(`skewers the ${sk.front.name} so the ${sk.back.name} behind it falls`);
+          const newPins = game.getPinnedPieces(opp).filter((p) => !oppPins.has(p.sq));
+          if (newPins.length) {
+            clauses.push(`pins the ${newPins[0].name} on ${newPins[0].sq} to the ${newPins[0].pinnedToName}, so it cannot move freely`);
+          }
+          let disc = [];
+          try { disc = game.getDiscoveredAttacks(res.fromSq, res.toSq, side) || []; } catch {}
+          if (Array.isArray(disc) && disc.length > 0) clauses.push('uncovers a discovered attack from the piece behind it');
+          if (res.isCheck) clauses.push('gives check, forcing a reply');
+          if (ownHang.includes(res.from)) clauses.push(`moves the ${name} out of danger`);
+          const threats = game.getHangingPieces(opp).filter((h) => !oppHang.has(h.sq) && h.sq !== res.to);
+          if (threats.length && !res.captured) {
+            clauses.push(`threatens to win the ${threats[0].name} on ${threats[0].sq}`);
+          }
+        }
+
+        // Positional / strategic ideas
+        if (piece === 'p') {
+          const row = Math.floor(res.toSq / 8);
+          const col = res.toSq % 8;
+          const dir = side === 'w' ? -1 : 1;
+          for (const dc of [-1, 1]) {
+            const c2 = col + dc;
+            const r2 = row + dir;
+            if (c2 < 0 || c2 > 7 || r2 < 0 || r2 > 7) continue;
+            const tp = game.board[r2 * 8 + c2];
+            if (!tp || (tp === tp.toUpperCase()) === (side === 'w')) continue;
+            const tt = String(tp).toLowerCase();
+            if (tt !== 'p' && tt !== 'k') {
+              posClauses.push(`chases the ${NAMES[tt]} on ${'abcdefgh'[c2]}${8 - r2} away`);
+              break;
+            }
+          }
+          const pass = game.getPassedPawns(side).find((p) => p.sq === res.to);
+          if (pass && pass.rank >= 5) { const left = 8 - pass.rank; posClauses.push(`pushes a passed pawn to ${res.to}, just ${left === 1 ? 'one step' : left + ' steps'} from promotion`); }
+          else if (pass) posClauses.push(`creates a passed pawn on ${res.to}`);
+          if (CENTER.has(res.to)) posClauses.push(`stakes a claim in the center on ${res.to}`);
+          if (!posClauses.length) posClauses.push(`gains space with the pawn on ${res.to}`);
+        } else if (piece !== 'k') {
+          const targets = [];
+          for (let sq = 0; sq < 64; sq++) {
+            const p = game.board[sq];
+            if (!p || (p === p.toUpperCase()) === (side === 'w')) continue;
+            const t = String(p).toLowerCase();
+            if (t === 'k' || t === 'p') continue;
+            if (game.getAttackers(sq, side).some((a) => a.sq === res.toSq)) {
+              targets.push(`${NAMES[t]} on ${'abcdefgh'[sq % 8]}${8 - Math.floor(sq / 8)}`);
+            }
+          }
+          const fromBack = res.from[1] === (side === 'w' ? '1' : '8');
+          if ((piece === 'n' || piece === 'b') && fromBack) posClauses.push(`develops the ${name}`);
+          else if ((piece === 'n' || piece === 'b') && CENTER.has(res.to)) posClauses.push(`centralizes the ${name} on ${res.to}`);
+          if (fileKind === 'open') posClauses.push(`puts the ${name} on the open ${res.to[0]}-file`);
+          else if (fileKind === 'semi') posClauses.push(`puts the ${name} on the half-open ${res.to[0]}-file, pressuring the opponent's pawns there`);
+          const ek = game.findKing(opp);
+          if (ek >= 0 && piece !== 'r' && Math.max(Math.abs((ek % 8) - (res.toSq % 8)), Math.abs(Math.floor(ek / 8) - Math.floor(res.toSq / 8))) <= 2) {
+            posClauses.push(`brings the ${name} next to the enemy king`);
+          }
+          if (targets.length) posClauses.push(`eyes the ${targets.slice(0, 2).join(' and the ')}`);
+          if (!posClauses.length) posClauses.push(`reroutes the ${name} to ${res.to}, a more active square`);
+        } else {
+          if (!res.isCastle) posClauses.push(`steps the king to ${res.to}`);
+        }
+
+        steps.push({ side, opp, piece, res, clauses: [...clauses, ...posClauses], tactical: clauses.length > 0 });
+      }
+
+      if (!steps.length) return null;
+
+      const who = whoOf(mover);
+      const oppWho = whoOf(mover === 'w' ? 'b' : 'w');
+      const sign = mover === 'w' ? 1 : -1;
+      const mate = evalData.mate;
+      const rel = typeof evalData.cp === 'number' ? (evalData.cp * sign) / 100 : 0;
+      const moverMates = mate !== null && mate !== undefined && mate !== 0 && (mate > 0) === (mover === 'w');
+
+      // Idea: why the move itself
+      const joinClauses = (arr, n) => {
+        const a = arr.slice(0, n);
+        return a.length <= 1 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
+      };
+      let idea = `${who} ${joinClauses(steps[0].clauses, 3)}.`;
+
+      // Expected line with move numbers
+      let moveNo = startFullmove;
+      let lineParts = [];
+      steps.forEach((s, i) => {
+        if (s.side === 'w') lineParts.push(`${moveNo}. ${s.res.san}`);
+        else if (i === 0) lineParts.push(`${moveNo}... ${s.res.san}`);
+        else lineParts.push(s.res.san);
+        if (s.side === 'b') moveNo++;
+      });
+      const line = lineParts.join(' ');
+
+      // Plan: opponent's best reply, then our follow-ups
+      const planBits = [];
+      if (steps.length >= 2) {
+        const r = steps[1];
+        let replyText = `replies ${r.res.san}`;
+        const rc = r.clauses[0];
+        if (rc) replyText += `, which ${rc}`;
+        const follows = steps.filter((s, i) => i >= 2 && s.side === mover);
+        if (follows.length) {
+          const f1 = follows[0];
+          planBits.push(`If ${oppWho} ${replyText}, ${who} continues with ${f1.res.san}, which ${joinClauses(f1.clauses, 2)}.`);
+          if (follows[1]) planBits.push(`Then ${follows[1].res.san}, which ${joinClauses(follows[1].clauses, 2)}.`);
+        } else {
+          planBits.push(`The best defense is ${r.res.san}, which ${rc || 'holds on for now'}.`);
+        }
+      } else {
+        planBits.push('Stockfish has not calculated a longer line yet.');
+      }
+      const plan = planBits.join(' ');
+
+      // Outcome: material change along the line + evaluation
+      const endMat = game.getMaterialInfo();
+      const diffNow = endMat.whiteScore - endMat.blackScore;
+      const diffStart = startMat.whiteScore - startMat.blackScore;
+      const delta = (diffNow - diffStart) * sign;
+      const labelFor = (v) => (v >= 7.5 ? 'a queen' : v >= 4.5 ? 'a rook' : v >= 2.6 ? 'a piece' : v >= 1.6 ? 'two pawns' : 'a pawn');
+      let outcome = '';
+      const last = steps[steps.length - 1];
+      if (last.res.isCheckmate && last.side === mover) outcome = `The line ends in checkmate for ${who}.`;
+      else if (moverMates) outcome = `Stockfish sees a forced checkmate in ${Math.abs(mate)}.`;
+      else if (delta >= 0.9) outcome = `By the end of this line ${who} has won ${labelFor(delta)}.`;
+      else if (delta <= -0.9 && rel > -0.5) outcome = `This is a sacrifice: ${who} gives up ${labelFor(-delta)} along the way, but gets activity and the initiative in return.`;
+      else outcome = 'Material stays about even, so the gain here is positional.';
+      if (!moverMates && !last.res.isCheckmate) {
+        if (rel >= 3) outcome += ' Position is winning.';
+        else if (rel >= 1) outcome += ' Gives a clear edge.';
+        else if (rel > -0.5) outcome += ' Keeps the balance.';
+        else if (rel > -2) outcome += ' Best practical defense.';
+        else outcome += ' Toughest defense in a difficult position.';
+      }
+
+      return {
+        san: steps[0].res.san,
+        idea,
+        plan,
+        line,
+        outcome,
+        text: `${idea} ${plan} ${outcome}`.trim()
+      };
+    } catch {
+      return null;
+    }
+  }
+
+
+  function removeSpectatorExplanation() {
+    if (spectatorExplainHost) {
+      spectatorExplainHost.remove();
+      spectatorExplainHost = null;
+    }
+    spectatorExplainKey = '';
+  }
+
+  function removeSpectatorSwingAlert() {
+    if (spectatorSwingTimer) {
+      clearTimeout(spectatorSwingTimer);
+      spectatorSwingTimer = null;
+    }
+    if (spectatorSwingHost) {
+      spectatorSwingHost.remove();
+      spectatorSwingHost = null;
+    }
+  }
+
+  function showSpectatorSwingAlert(kind, title, detail, boardEl) {
+    if (!document.body || !boardEl) return;
+    removeSpectatorSwingAlert();
+    const rect = boardEl.getBoundingClientRect();
+    if (rect.width < 140 || rect.height < 140) return;
+
+    const host = document.createElement('div');
+    host.className = 'clgr-swing-host';
+    host.setAttribute('data-clgr-ui', 'true');
+    const topPx = Math.max(12, Math.round(rect.top + 8));
+    const leftPx = Math.max(12, Math.round(rect.left + 8));
+    host.style.cssText = `position:fixed;top:${topPx}px;left:${leftPx}px;z-index:9996;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;`;
+    const shadow = host.attachShadow({ mode: 'open' });
+    const isBlunder = kind === 'blunder';
+    const accent = isBlunder ? '#fa412d' : '#e58f2a';
+    const badgeText = isBlunder ? '??' : '?!';
+    shadow.innerHTML = `
+      <style>
+        @keyframes swingIn { from { opacity:0; transform:translateY(-6px) scale(0.97); } to { opacity:1; transform:translateY(0) scale(1); } }
+        .pill { display:inline-flex; align-items:center; gap:8px; padding:6px 10px; border-radius:10px; background:rgba(24,23,21,0.94); backdrop-filter:blur(12px); border:1px solid rgba(255,255,255,0.12); border-left:3px solid ${accent}; box-shadow:0 10px 26px rgba(0,0,0,0.52); color:#f3f2f0; font-size:12px; font-weight:700; animation:swingIn .18s ease-out; }
+        .badge { display:inline-flex; align-items:center; justify-content:center; min-width:22px; height:20px; padding:0 5px; border-radius:6px; background:${accent}; color:#fff; font-size:11px; font-weight:900; }
+        .sub { color:#b8b6b2; font-weight:600; font-size:11.5px; }
+        .x { all:unset; cursor:pointer; color:#9a9895; font-size:14px; padding:0 3px; }
+        .x:hover { color:#fff; }
+      </style>
+      <div class="pill">
+        <span class="badge">${badgeText}</span>
+        <span class="msg"></span>
+        <span class="sub"></span>
+        <button type="button" class="x" title="Dismiss">×</button>
+      </div>
+    `;
+    shadow.querySelector('.msg').textContent = title;
+    shadow.querySelector('.sub').textContent = detail;
+    shadow.querySelector('.x').addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      removeSpectatorSwingAlert();
+    });
+    spectatorSwingHost = host;
+    document.body.appendChild(host);
+    spectatorSwingTimer = setTimeout(() => removeSpectatorSwingAlert(), 6500);
+  }
+
+  function evaluateSpectatorSwing(evalData, boardEl) {
+    if (!evalData || !evalData.fen) return;
+    if (!(evalData.done === true || (evalData.plyDepth || 0) >= 12)) return;
+    const toEvalCp = (d) => {
+      if (d.mate !== null && d.mate !== undefined && d.mate !== 0) {
+        return d.mate > 0 ? 1500 : -1500;
+      }
+      return typeof d.cp === 'number' ? Math.max(-1200, Math.min(1200, d.cp)) : 0;
+    };
+    const curCp = toEvalCp(evalData);
+    const curTurn = (evalData.fen.split(' ')[1] || 'w').toLowerCase();
+
+    if (prevSpectatorSettledEval && prevSpectatorSettledEval.fen !== evalData.fen) {
+      const prevTurn = (prevSpectatorSettledEval.fen.split(' ')[1] || 'w').toLowerCase();
+      // Only compare consecutive plies (opposite sides to move)
+      if (prevTurn !== curTurn) {
+        const moverWasWhite = prevTurn === 'w';
+        const prevCp = toEvalCp(prevSpectatorSettledEval);
+        // Drop from the mover's perspective in pawns
+        const moverDrop = ((moverWasWhite ? prevCp - curCp : curCp - prevCp) / 100);
+        if (moverDrop >= 2.0) {
+          const who = moverWasWhite ? 'White' : 'Black';
+          const kind = moverDrop >= 3.0 ? 'blunder' : 'swing';
+          const title = kind === 'blunder' ? `${who} blundered` : `${who} big swing`;
+          const detail = `-${moverDrop.toFixed(1)} pawns`;
+          showSpectatorSwingAlert(kind, title, detail, boardEl);
+        }
       }
     }
-    if (best) return best;
+    prevSpectatorSettledEval = { fen: evalData.fen, cp: evalData.cp, mate: evalData.mate };
+  }
+
+  function renderSpectatorExplanation(evalData, currentFen) {
+    if (
+      liveFeatureSettings.spectatorExplainMove === false ||
+      !evalData ||
+      evalData.fen !== currentFen ||
+      !evalData.bestMoveUci ||
+      !(evalData.done === true || (evalData.plyDepth || 0) >= 12)
+    ) {
+      if (
+        !evalData ||
+        evalData.fen !== currentFen ||
+        !evalData.bestMoveUci ||
+        liveFeatureSettings.spectatorExplainMove === false
+      ) {
+        removeSpectatorExplanation();
+      }
+      return;
+    }
+    const key = `${currentFen}|${evalData.bestMoveUci}|${(evalData.pvUci || []).slice(0, 6).join('')}|${Math.round((evalData.cp || 0) / 50)}|${evalData.mate ?? ''}`;
+    if (key === spectatorExplainKey && spectatorExplainHost?.isConnected) return;
+    const info = explainBestMoveText(currentFen, evalData.bestMoveUci, evalData);
+    if (!info || !document.body) {
+      removeSpectatorExplanation();
+      return;
+    }
+    spectatorExplainKey = key;
+    if (!spectatorExplainHost || !spectatorExplainHost.isConnected) {
+      spectatorExplainHost?.remove();
+      const host = document.createElement('div');
+      host.className = 'clgr-explain-host';
+      host.setAttribute('data-clgr-ui', 'true');
+      const sbRect = document.querySelector('#sb, .nav-menu-area')?.getBoundingClientRect?.();
+      const leftPx = sbRect && sbRect.right > 30 && sbRect.right < 260 ? Math.round(sbRect.right + 12) : 16;
+      host.style.cssText =
+        `position:fixed;left:${leftPx}px;bottom:16px;z-index:9994;width:346px;max-width:calc(100vw - ${leftPx + 16}px);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;`;
+      const shadow = host.attachShadow({ mode: 'open' });
+      shadow.innerHTML = `
+        <style>
+          @keyframes fadeUp { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
+          .card { padding:11px 13px; border-radius:12px; background:rgba(26,25,23,0.92); backdrop-filter:blur(14px); border:1px solid rgba(255,255,255,0.1); border-left:3px solid #81b64c; box-shadow:0 12px 32px rgba(0,0,0,0.48); color:#f3f2f0; font-size:12.5px; line-height:1.45; max-height:60vh; overflow:auto; animation:fadeUp .18s ease-out; }
+          .card.min .body { display:none; }
+          .head { display:flex; align-items:center; gap:7px; }
+          .move-pill { padding:2px 8px; border-radius:999px; background:rgba(129,182,76,0.18); border:1px solid rgba(129,182,76,0.42); color:#a8de70; font-weight:800; font-size:12px; letter-spacing:.01em; }
+          .title { font-weight:700; color:#d8d6d2; font-size:12px; }
+          .eval { padding:1px 6px; border-radius:6px; background:rgba(255,255,255,0.07); color:#b4b2af; font-size:11px; font-weight:700; font-variant-numeric:tabular-nums; }
+          .acts { margin-left:auto; display:inline-flex; align-items:center; gap:2px; }
+          .ibtn { all:unset; cursor:pointer; width:20px; height:20px; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; color:#9a9895; font-size:14px; line-height:1; transition:background-color .12s,color .12s; }
+          .ibtn:hover { background:rgba(255,255,255,0.1); color:#fff; }
+          .body { margin-top:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.07); display:flex; flex-direction:column; gap:7px; }
+          .lbl { display:block; font-size:9.5px; font-weight:800; letter-spacing:.07em; text-transform:uppercase; color:#8b8987; margin-bottom:2px; }
+          .txt { color:#eceae6; }
+          .line-pill { all:unset; display:block; width:100%; box-sizing:border-box; padding:6px 8px; border-radius:8px; background:rgba(255,255,255,0.045); border:1px solid rgba(255,255,255,0.07); font-family:ui-monospace,Consolas,Menlo,monospace; color:#d0cec9; font-size:11.5px; line-height:1.4; cursor:pointer; transition:border-color .12s,background-color .12s; }
+          .line-pill:hover { border-color:rgba(129,182,76,0.45); background:rgba(129,182,76,0.08); }
+          .outcome { font-size:12px; color:#b8b6b2; }
+        </style>
+        <div class="card">
+          <div class="head">
+            <span class="move-pill"></span>
+            <span class="title">Why this move?</span>
+            <span class="eval"></span>
+            <span class="acts">
+              <button type="button" class="ibtn min-btn" title="Collapse">−</button>
+              <button type="button" class="ibtn x" title="Hide explanations">×</button>
+            </span>
+          </div>
+          <div class="body"></div>
+        </div>
+      `;
+      const cardEl = shadow.querySelector('.card');
+      const minBtn = shadow.querySelector('.min-btn');
+      minBtn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const isMin = cardEl.classList.toggle('min');
+        minBtn.textContent = isMin ? '+' : '−';
+        minBtn.title = isMin ? 'Expand' : 'Collapse';
+      });
+      shadow.querySelector('.x').addEventListener('click', async (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        liveFeatureSettings.spectatorExplainMove = false;
+        removeSpectatorExplanation();
+        try {
+          const stored = await chrome.storage.local.get(['reviewSettings']);
+          await chrome.storage.local.set({
+            reviewSettings: { ...(stored?.reviewSettings || {}), spectatorExplainMove: false }
+          });
+        } catch {}
+      });
+      spectatorExplainHost = host;
+      document.body.appendChild(host);
+    }
+    const sh = spectatorExplainHost.shadowRoot;
+    sh.querySelector('.move-pill').textContent = info.san;
+    const evalEl = sh.querySelector('.eval');
+    if (evalEl) {
+      if (evalData.mate !== null && evalData.mate !== undefined && evalData.mate !== 0) {
+        evalEl.textContent = `${evalData.mate > 0 ? '+' : '-'}M${Math.abs(evalData.mate)}`;
+      } else if (typeof evalData.cp === 'number') {
+        const pawns = evalData.cp / 100;
+        evalEl.textContent = `${pawns >= 0 ? '+' : ''}${pawns.toFixed(1)}`;
+      } else {
+        evalEl.textContent = '';
+      }
+      evalEl.style.display = evalEl.textContent ? 'inline-block' : 'none';
+    }
+    const bodyEl = sh.querySelector('.body');
+    bodyEl.replaceChildren();
+    const addSection = (label, text, kind) => {
+      if (!text) return;
+      const sec = document.createElement('div');
+      const lb = document.createElement('span');
+      lb.className = 'lbl';
+      lb.textContent = label;
+      sec.append(lb);
+      if (kind === 'line') {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'line-pill';
+        btn.title = 'Click to copy line';
+        btn.textContent = text;
+        btn.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(text);
+            btn.textContent = '✓ Copied line';
+            setTimeout(() => { btn.textContent = text; }, 1100);
+          } catch {}
+        });
+        sec.append(btn);
+      } else {
+        const tx = document.createElement('span');
+        tx.className = kind === 'outcome' ? 'outcome' : 'txt';
+        tx.textContent = text;
+        sec.append(tx);
+      }
+      bodyEl.append(sec);
+    };
+    addSection('Idea', info.idea);
+    addSection('Plan', info.plan);
+    addSection('Expected line', info.line, 'line');
+    addSection('Outcome', info.outcome, 'outcome');
+  }
+
+  function findPrimaryBoardElement() {
+    const directBoards = Array.from(
+      document.querySelectorAll('wc-chess-board, chess-board, #board-single, #board-layout-chessboard .board')
+    );
+    const wrapperBoards = Array.from(
+      document.querySelectorAll('.board-layout-chessboard, #board-layout-chessboard, .board')
+    );
+    const pickLargestSquare = (list) => {
+      let best = null;
+      let bestArea = 0;
+      for (const el of list) {
+        if (!isVisible(el)) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 150 || rect.height < 150) continue;
+        if (Math.abs(rect.width - rect.height) > 64) continue;
+        const area = rect.width * rect.height;
+        if (area > bestArea) {
+          bestArea = area;
+          best = el;
+        }
+      }
+      return best;
+    };
+
+    const bestDirect = pickLargestSquare(directBoards);
+    if (bestDirect) return bestDirect;
+
+    const bestWrapper = pickLargestSquare(wrapperBoards);
+    if (bestWrapper) return bestWrapper;
 
     // Aspect-ratio fallback for responsive/non-uniform containers on spectator routes
+    let best = null;
+    let bestArea = 0;
     const fallbackCandidates = Array.from(
       document.querySelectorAll('wc-chess-board, chess-board, #board-single, #board-layout-chessboard')
     );
@@ -1938,9 +2495,10 @@
 
     const placement = rows.join('/');
     const domMoves = extractMovesFromDom();
-    if (domMoves.length > 0 && typeof ChessGame === 'function') {
+    const ChessGameCtor = ChessLib && ChessLib.ChessGame;
+    if (domMoves.length > 0 && typeof ChessGameCtor === 'function') {
       try {
-        const g = new ChessGame();
+        const g = new ChessGameCtor();
         let ok = true;
         for (const san of domMoves) {
           if (!g.move(san)) {
@@ -2435,6 +2993,9 @@
           <button type="button" class="best-toggle${liveFeatureSettings.spectatorShowBestMove === false ? ' off' : ''}">
             ${liveFeatureSettings.spectatorShowBestMove === false ? '○ Best Move' : '✓ Best Move'}
           </button>
+          <div class="menu-sep"></div>
+          <button type="button" class="depth-opt copy-fen-btn">Copy FEN</button>
+          <button type="button" class="depth-opt copy-pgn-btn">Copy PGN</button>
         </div>
         <div class="bar" title="Click to set depth">
           <div class="fill-top"></div>
@@ -2448,8 +3009,10 @@
     const chip = shadow.querySelector('.depth-chip');
     const menu = shadow.querySelector('.depth-menu');
     const bar = shadow.querySelector('.bar');
-    const menuBtns = Array.from(shadow.querySelectorAll('.depth-opt'));
+    const menuBtns = Array.from(shadow.querySelectorAll('.depth-opt[data-depth]'));
     const bestToggleBtn = shadow.querySelector('.best-toggle');
+    const copyFenBtn = shadow.querySelector('.copy-fen-btn');
+    const copyPgnBtn = shadow.querySelector('.copy-pgn-btn');
 
     const toggleMenu = (ev) => {
       ev.preventDefault();
@@ -2480,6 +3043,43 @@
           }
         } catch {}
         syncSpectatorEvalBar();
+      });
+    }
+
+    const copyWithFeedback = async (btn, text, fallbackLabel) => {
+      if (!btn) return;
+      if (!text) {
+        btn.textContent = 'Unavailable';
+        setTimeout(() => { btn.textContent = fallbackLabel; }, 1100);
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.textContent = '✓ Copied';
+      } catch {
+        btn.textContent = 'Copy failed';
+      }
+      setTimeout(() => { btn.textContent = fallbackLabel; }, 1100);
+    };
+
+    if (copyFenBtn) {
+      copyFenBtn.addEventListener('click', async (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const check = checkCurrentPageSpectatorGate();
+        await copyWithFeedback(copyFenBtn, check?.fen || latestMainWorldState?.currentFen || '', 'Copy FEN');
+      });
+    }
+
+    if (copyPgnBtn) {
+      copyPgnBtn.addEventListener('click', async (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const rawPgn =
+          (typeof latestMainWorldState?.pgn === 'string' && latestMainWorldState.pgn.trim()) ||
+          collectFinishedGamePayload()?.payload?.pgn ||
+          '';
+        await copyWithFeedback(copyPgnBtn, rawPgn, 'Copy PGN');
       });
     }
 
@@ -2546,6 +3146,10 @@
         rect = boardEl.getBoundingClientRect();
         availGap = rect.left - minLeft;
       }
+    } else if (shiftedBoardContainer && availGap >= 56) {
+      clearShiftedBoardMargin();
+      rect = boardEl.getBoundingClientRect();
+      availGap = rect.left - minLeft;
     }
 
     const barWidth = availGap >= 30 ? 26 : 22;
@@ -2625,6 +3229,9 @@
   }
 
   function unmountSpectatorEvalBar() {
+    removeSpectatorExplanation();
+    removeSpectatorSwingAlert();
+    prevSpectatorSettledEval = null;
     clearShiftedBoardMargin();
     if (spectatorResizeObserver) {
       spectatorResizeObserver.disconnect();
@@ -2650,6 +3257,308 @@
         chrome.runtime.sendMessage({ type: 'STOP_SPECTATOR_EVAL' }).catch(() => {});
       }
     }
+  }
+
+  function stopAutoWatchSpectator() {
+    if (autoWatchInitialTimer) {
+      clearTimeout(autoWatchInitialTimer);
+      autoWatchInitialTimer = null;
+    }
+    if (autoWatchPollTimer) {
+      clearInterval(autoWatchPollTimer);
+      autoWatchPollTimer = null;
+    }
+    autoWatchPollCount = 0;
+    autoWatchPollInFlight = false;
+    if (autoWatchHost) {
+      autoWatchHost.remove();
+      autoWatchHost = null;
+    }
+  }
+
+  function getCurrentSpectatedGameId() {
+    const m = window.location.pathname.match(/\/(?:game\/(?:live\/)?|live\/game\/)(\d+)/i);
+    if (m && m[1]) return m[1];
+    const refId = String(detectChessComGameRef()?.id || '').trim();
+    return /^\d{5,}$/.test(refId) ? refId : null;
+  }
+
+  /**
+   * Extracts a player's active live numeric game ID from Chess.com's
+   * `/service/presence/users?ids=<uuid>` JSON payload.
+   */
+  function findNextGameIdInPresence(data, currentGameId) {
+    const users = data && Array.isArray(data.users) ? data.users : null;
+    if (!users) return null;
+    const currentStr = currentGameId != null ? String(currentGameId) : '';
+    for (const user of users) {
+      const games = user?.activityContext?.games;
+      if (!Array.isArray(games)) continue;
+      for (const game of games) {
+        const rawId = game?.numericId != null ? String(game.numericId).trim() : '';
+        if (/^\d{5,}$/.test(rawId) && rawId !== currentStr) {
+          return rawId;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Fallback extractor for `/service/gamelist/top` JSON array: finds an
+   * in-progress game containing `username` with a different `legacyId`.
+   */
+  function findLiveGameIdInGamelist(games, username, currentGameId) {
+    if (!Array.isArray(games) || !username) return null;
+    const targetLower = String(username).trim().toLowerCase();
+    if (!targetLower) return null;
+    const currentStr = currentGameId != null ? String(currentGameId) : '';
+    for (const game of games) {
+      const legacyId = game?.legacyId != null ? String(game.legacyId).trim() : '';
+      if (!/^\d{5,}$/.test(legacyId) || legacyId === currentStr) continue;
+      const players = Array.isArray(game.players) ? game.players : [];
+      const hasPlayer = players.some(
+        (p) => String(p?.username || '').trim().toLowerCase() === targetLower
+      );
+      if (hasPlayer) {
+        return legacyId;
+      }
+    }
+    return null;
+  }
+
+  async function resolveChessComPlayerUuid(username) {
+    const key = String(username || '').trim().toLowerCase();
+    if (!key) return null;
+    if (autoWatchUuidCache.has(key)) {
+      return autoWatchUuidCache.get(key);
+    }
+    const res = await fetch(`https://www.chess.com/callback/user/popup/${encodeURIComponent(username)}`, {
+      credentials: 'include',
+      cache: 'no-store'
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const uuid = typeof data?.uuid === 'string' && data.uuid.trim() ? data.uuid.trim() : null;
+    if (uuid) {
+      autoWatchUuidCache.set(key, uuid);
+    }
+    return uuid;
+  }
+
+  async function findNextLiveGameForPlayer(username, currentGameId, includeTopFeed = true) {
+    const currentStr = currentGameId != null ? String(currentGameId) : '';
+
+    // 1. Check game-over / rematch modal only (avoid sidebar watch lists or unrelated chat links)
+    const rematchScope = document.querySelector(
+      '.game-over-modal-content, [data-cy="game-over-modal"], .board-modal-container, .rematch-banner'
+    );
+    if (rematchScope) {
+      const domLinks = rematchScope.querySelectorAll('a[href*="/game/live/"], a[href*="/live/game/"]');
+      for (const a of domLinks) {
+        const href = a.getAttribute('href') || '';
+        const m = href.match(/\/(?:game\/live|live\/game)\/(\d{6,})/i);
+        if (m && m[1] !== currentStr) {
+          return m[1];
+        }
+      }
+    }
+
+    // 2. Primary: resolve user UUID -> real-time Chess.com Presence API (works for any player)
+    try {
+      const uuid = await resolveChessComPlayerUuid(username);
+      if (uuid) {
+        const presRes = await fetch(
+          `https://www.chess.com/service/presence/users?ids=${encodeURIComponent(uuid)}`,
+          { credentials: 'include', cache: 'no-store' }
+        );
+        if (presRes.ok) {
+          const presJson = await presRes.json();
+          const nextFromPresence = findNextGameIdInPresence(presJson, currentStr);
+          if (nextFromPresence) return nextFromPresence;
+        }
+      }
+    } catch {}
+
+    // 3. Fallback: scan top live games feed for titled/high-rated players
+    if (!includeTopFeed) return null;
+    try {
+      const topRes = await fetch('https://www.chess.com/service/gamelist/top?limit=150&from=0', {
+        credentials: 'include',
+        cache: 'no-store'
+      });
+      if (topRes.ok) {
+        const topList = await topRes.json();
+        const nextFromTop = findLiveGameIdInGamelist(topList, username, currentStr);
+        if (nextFromTop) return nextFromTop;
+      }
+    } catch {}
+
+    return null;
+  }
+
+  function renderAutoWatchPill(player, otherPlayer) {
+    if (!document.body) return;
+    if (!autoWatchHost || !autoWatchHost.isConnected) {
+      autoWatchHost?.remove();
+      const host = document.createElement('div');
+      host.className = 'clgr-autowatch-host';
+      host.setAttribute('data-clgr-ui', 'true');
+      host.style.cssText =
+        'position:fixed;bottom:60px;right:16px;z-index:9995;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;';
+      const shadow = host.attachShadow({ mode: 'open' });
+      shadow.innerHTML = `
+        <style>
+          @keyframes fadeUp { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
+          @keyframes pulseDot { 0%,100% { opacity:1; } 50% { opacity:.45; } }
+          .pill { display:inline-flex; align-items:center; gap:9px; padding:7px 11px; border-radius:12px; background:rgba(26,25,23,0.92); backdrop-filter:blur(14px); border:1px solid rgba(255,255,255,0.11); box-shadow:0 12px 28px rgba(0,0,0,0.48); color:#f3f2f0; font-size:12px; font-weight:600; animation:fadeUp .18s ease-out; }
+          .dot { width:8px; height:8px; border-radius:50%; background:#81b64c; box-shadow:0 0 8px rgba(129,182,76,0.65); flex-shrink:0; animation:pulseDot 1.8s ease-in-out infinite; }
+          .btn { all:unset; cursor:pointer; padding:3px 8px; border-radius:7px; background:rgba(255,255,255,0.08); color:#d8d6d2; font-size:11px; font-weight:700; transition:background-color .12s,color .12s; }
+          .btn:hover { background:rgba(129,182,76,0.25); color:#fff; }
+          .close { all:unset; cursor:pointer; width:20px; height:20px; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; color:#9a9895; font-size:14px; font-weight:700; transition:background-color .12s,color .12s; }
+          .close:hover { background:rgba(255,255,255,0.1); color:#fff; }
+        </style>
+        <div class="pill">
+          <span class="dot"></span>
+          <span class="label"></span>
+          <button type="button" class="btn switch-btn" style="display:none">Switch</button>
+          <button type="button" class="close" title="Cancel auto-watch">×</button>
+        </div>
+      `;
+      autoWatchHost = host;
+      document.body.appendChild(host);
+    }
+    const shadow = autoWatchHost.shadowRoot;
+    const label = shadow.querySelector('.label');
+    const switchBtn = shadow.querySelector('.switch-btn');
+    const closeBtn = shadow.querySelector('.close');
+    if (label && !autoWatchNavigated) {
+      label.textContent = `Auto-watching ${player} · Waiting for next game...`;
+    }
+    if (switchBtn) {
+      if (otherPlayer && otherPlayer.toLowerCase() !== player.toLowerCase()) {
+        switchBtn.style.display = 'inline-block';
+        switchBtn.textContent = `Follow ${otherPlayer}`;
+        switchBtn.onclick = (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          autoWatchFollowedPlayer = otherPlayer;
+          try { sessionStorage.setItem('clgr_auto_watch_player', otherPlayer); } catch {}
+          renderAutoWatchPill(otherPlayer, player);
+        };
+      } else {
+        switchBtn.style.display = 'none';
+      }
+    }
+    if (closeBtn) {
+      closeBtn.onclick = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        autoWatchCancelledForGame = getCurrentSpectatedGameId() || window.location.pathname;
+        stopAutoWatchSpectator();
+      };
+    }
+  }
+
+  function syncAutoWatchSpectator() {
+    if (liveFeatureSettings.autoWatchGames !== true || autoWatchNavigated) {
+      stopAutoWatchSpectator();
+      return;
+    }
+    const currentGameId = getCurrentSpectatedGameId();
+    const gameKey = currentGameId || window.location.pathname;
+    if (autoWatchCancelledForGame === gameKey) {
+      stopAutoWatchSpectator();
+      return;
+    }
+
+    const pageState = inspectPageGameState();
+    const isGameOver =
+      Boolean(pageState.hasGameOverModal) ||
+      Boolean(pageState.mainWorldGameOver) ||
+      Boolean(pageState.callbackGameOver) ||
+      Boolean(pageState.result && TERMINAL_RESULT_REGEX.test(pageState.result));
+
+    if (!isGameOver) {
+      stopAutoWatchSpectator();
+      return;
+    }
+
+    // Verify user is spectating (not playing their own game or on analysis/daily routes)
+    if (/^\/(analysis|puzzles|computer|play\/computer)(\/|$)/i.test(window.location.pathname || '')) {
+      stopAutoWatchSpectator();
+      return;
+    }
+    const me = String(detectLoggedInUserFallback() || '').trim().toLowerCase();
+    const boardEl = findPrimaryBoardElement();
+    const isFlipped =
+      Boolean(latestMainWorldState?.isFlipped) ||
+      Boolean(boardEl?.classList?.contains('flipped'));
+    const players = boardEl ? extractPlayerMetadata(isFlipped) : { white: {}, black: {} };
+    const cleanPlayerName = (n) => {
+      const s = String(n || '').trim();
+      return !s || /^(white|black|player|opponent)$/i.test(s) ? '' : s;
+    };
+    const wName = cleanPlayerName(players.white?.username);
+    const bName = cleanPlayerName(players.black?.username);
+    if (!wName && !bName) return;
+    if (me && (wName.toLowerCase() === me || bName.toLowerCase() === me)) {
+      stopAutoWatchSpectator();
+      return;
+    }
+
+    let savedFollow = '';
+    try { savedFollow = sessionStorage.getItem('clgr_auto_watch_player') || ''; } catch {}
+    const curFollowLower = String(autoWatchFollowedPlayer || '').toLowerCase();
+    const matchesCurrent = curFollowLower && (curFollowLower === wName.toLowerCase() || curFollowLower === bName.toLowerCase());
+    if (!matchesCurrent) {
+      if (savedFollow && (savedFollow.toLowerCase() === wName.toLowerCase() || savedFollow.toLowerCase() === bName.toLowerCase())) {
+        autoWatchFollowedPlayer = savedFollow.toLowerCase() === wName.toLowerCase() ? wName : bName;
+      } else {
+        autoWatchFollowedPlayer = wName || bName;
+      }
+    }
+    const otherPlayer = String(autoWatchFollowedPlayer || '').toLowerCase() === wName.toLowerCase() ? bName : wName;
+    renderAutoWatchPill(autoWatchFollowedPlayer, otherPlayer);
+
+    // If SPA navigated to a different finished game, restart timer so closure uses fresh currentGameId
+    if (autoWatchPollTimer && autoWatchActiveGameId !== gameKey) {
+      clearTimeout(autoWatchInitialTimer);
+      clearInterval(autoWatchPollTimer);
+      autoWatchInitialTimer = null;
+      autoWatchPollTimer = null;
+    }
+    if (autoWatchPollTimer) return;
+    autoWatchActiveGameId = gameKey;
+    autoWatchPollCount = 0;
+
+    const pollOnce = async () => {
+      if (autoWatchPollInFlight || document.hidden || autoWatchNavigated || liveFeatureSettings.autoWatchGames !== true) {
+        return;
+      }
+      if (++autoWatchPollCount > 450) {
+        stopAutoWatchSpectator();
+        return;
+      }
+      const target = autoWatchFollowedPlayer;
+      if (!target) return;
+      autoWatchPollInFlight = true;
+      try {
+        const nextId = await findNextLiveGameForPlayer(target, currentGameId, autoWatchPollCount % 4 === 1);
+        if (nextId && !autoWatchNavigated && liveFeatureSettings.autoWatchGames === true) {
+          autoWatchNavigated = true;
+          const label = autoWatchHost?.shadowRoot?.querySelector('.label');
+          if (label) label.textContent = `Auto-watching ${target} · Joining new game...`;
+          try { sessionStorage.setItem('clgr_auto_watch_player', target); } catch {}
+          window.location.href = `https://www.chess.com/game/live/${nextId}`;
+        }
+      } catch {} finally {
+        autoWatchPollInFlight = false;
+      }
+    };
+
+    autoWatchInitialTimer = setTimeout(pollOnce, 120);
+    autoWatchPollTimer = setInterval(pollOnce, 650);
   }
 
   function syncSpectatorEvalBar() {
@@ -2681,12 +3590,15 @@
     renderSpectatorBoardBestMove(latestSpectatorEval, check.fen, check.boardEl, check.isFlipped);
 
     const desiredDepth = liveFeatureSettings.evalBarDepth ?? 18;
+    const reqSig = `${check.fen}|${desiredDepth}|${window.location.pathname}`;
     if (
       (check.fen !== lastSpectatorFenSent || desiredDepth !== lastSpectatorDepthSent) &&
+      spectatorBlockedForSig !== reqSig &&
       typeof chrome !== 'undefined' &&
       chrome.runtime?.sendMessage
     ) {
       if (check.fen !== lastSpectatorFenSent) {
+        removeSpectatorSwingAlert();
         latestSpectatorEval = latestSpectatorEval
           ? { ...latestSpectatorEval, fen: check.fen, depth: 0, bestMoveUci: null, bestMoveSan: null, done: false }
           : null;
@@ -2707,7 +3619,9 @@
         isWatchTabActive: Boolean(check.isWatchTabActive)
       }).then((res) => {
         if (!res || !res.ok) {
-          if (lastSpectatorFenSent === sentFen && lastSpectatorDepthSent === desiredDepth) {
+          if (res?.blocked || res?.disabled) {
+            spectatorBlockedForSig = reqSig;
+          } else if (lastSpectatorFenSent === sentFen && lastSpectatorDepthSent === desiredDepth) {
             lastSpectatorFenSent = null;
             lastSpectatorDepthSent = null;
           }
@@ -2718,6 +3632,116 @@
           lastSpectatorDepthSent = null;
         }
       });
+    }
+  }
+
+  function buildNightDarkBoardDataUri() {
+    let rects =
+      '<defs>' +
+      '<linearGradient id="dl" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#5d6675"/><stop offset="100%" stop-color="#4e5664"/></linearGradient>' +
+      '<linearGradient id="dd" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#313742"/><stop offset="100%" stop-color="#272c35"/></linearGradient>' +
+      '</defs>' +
+      '<rect width="800" height="800" fill="url(#dd)"/>';
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        if ((r + c) % 2 === 0) {
+          rects += `<rect x="${c * 100}" y="${r * 100}" width="100" height="100" fill="url(#dl)"/>`;
+        }
+      }
+    }
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800">${rects}</svg>`;
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  }
+
+  function buildNightDarkPieceDataUri(code) {
+    const isWhite = code[0] === 'w';
+    const t = code[1];
+    const gradId = isWhite ? 'wg' : 'bg';
+    const defs = isWhite
+      ? `<defs><linearGradient id="${gradId}" x1="0.15" y1="0.05" x2="0.85" y2="0.95"><stop offset="0%" stop-color="#e2e7f0"/><stop offset="55%" stop-color="#c6cedb"/><stop offset="100%" stop-color="#9fa9ba"/></linearGradient></defs>`
+      : `<defs><linearGradient id="${gradId}" x1="0.15" y1="0.05" x2="0.85" y2="0.95"><stop offset="0%" stop-color="#2e3440"/><stop offset="55%" stop-color="#1c2028"/><stop offset="100%" stop-color="#11141a"/></linearGradient></defs>`;
+    const fill = `url(#${gradId})`;
+    const stroke = isWhite ? '#151921' : '#8592a8';
+    const inner = isWhite ? '#2c3340' : '#96a3ba';
+    const shapes = {
+      p: `<path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z" fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round"/>`,
+      r: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 39h27v-3H9v3zM12 36v-4h21v4H12zM11 14V9h4v2h5V9h5v2h5V9h4v5"/><path d="M34 14l-3 3H14l-3-3"/><path d="M31 17v12.5H14V17"/><path d="M31 29.5l1.5 2.5h-20l1.5-2.5"/><path d="M11 14h23" fill="none"/><path d="M14 17.5h17M14 29h17" stroke="${inner}" stroke-width="1.2" opacity="${isWhite ? '0.45' : '0.8'}"/></g>`,
+      n: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21"/><path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.042-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4.003 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.994-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.992 2.5-3c1 0 1 3 1 3"/><circle cx="15" cy="15.5" r="1.25" fill="${inner}" stroke="none"/><path d="M9.5 25.5a0.5 0.5 0 1 1-1 0 .5.5 0 1 1 1 0z" fill="${inner}" stroke="none"/><path d="M24 11.5c6.5 2 10.5 9 10.5 24.5" fill="none" stroke="${inner}" stroke-width="1.3" opacity="${isWhite ? '0.35' : '0.65'}"/></g>`,
+      b: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.354.49-2.323.47-3-.5 1.354-1.94 3-2 3-2z"/><path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/><circle cx="22.5" cy="8" r="2.5"/><path d="M17.5 26h10M15 30h15M22.5 15.5v5M20 18h5" stroke="${inner}" stroke-width="1.5"/></g>`,
+      q: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="14" cy="9" r="2.5"/><circle cx="22.5" cy="8" r="2.5"/><circle cx="31" cy="9" r="2.5"/><circle cx="39" cy="12" r="2.5"/><path d="M9 26c8.5-1.5 21-1.5 27 0l2.5-12.5L31 25l-.3-14.1-5.2 13.6-3-14.5-3 14.5-5.2-13.6L14 25 6.5 13.5 9 26z"/><path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z"/><path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none" stroke="${inner}" stroke-width="1.3"/></g>`,
+      k: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22.5 11.63V6M20 8h5" stroke="${stroke}" stroke-width="2.1"/><path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5"/><path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z"/><path d="M11.5 30c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0" fill="none" stroke="${inner}" stroke-width="1.35"/></g>`
+    };
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45">${defs}${shapes[t] || ''}</svg>`;
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  }
+
+  /**
+   * Builds CSS that replaces ONLY the chessboard and chess pieces with a refined
+   * low-glare midnight-slate dark board (#5d6675 / #272c35) and shaded pieces —
+   * leaving Chess.com's website theme completely untouched.
+   */
+  function buildChessComNightModeCss() {
+    const boardUri = buildNightDarkBoardDataUri();
+    const pieceVarLines = [];
+    const pieceClassLines = [];
+    for (const code of PIECE_CODES) {
+      const uri = buildNightDarkPieceDataUri(code);
+      pieceVarLines.push(`        --theme-piece-set-${code}: url("${uri}") !important;`);
+      pieceClassLines.push(
+        `      html[data-clgr-night="true"] .piece.${code}, html[data-clgr-night="true"] .promotion-piece.${code} { background-image: url("${uri}") !important; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.42)); }`
+      );
+    }
+
+    return `
+      html[data-clgr-night="true"] {
+        --theme-board-style-image: url("${boardUri}") !important;
+        --theme-board-style-coordinate-color-light: #242932 !important;
+        --theme-board-style-coordinate-color-dark: #9aa5b8 !important;
+        --theme-board-style-highlight-color: rgba(232, 184, 75, 0.34) !important;
+${pieceVarLines.join('\n')}
+      }
+      html[data-clgr-night="true"] wc-chess-board,
+      html[data-clgr-night="true"] chess-board,
+      html[data-clgr-night="true"] #board-single,
+      html[data-clgr-night="true"] #board-layout-chessboard .board {
+        background-image: url("${boardUri}") !important;
+        background-size: 100% 100% !important;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+      }
+      html[data-clgr-night="true"] .coordinate-light {
+        fill: #242932 !important;
+      }
+      html[data-clgr-night="true"] .coordinate-dark {
+        fill: #9aa5b8 !important;
+      }
+${pieceClassLines.join('\n')}
+    `;
+  }
+
+  function removeNightDarkMode() {
+    if (nightModeStyleEl) {
+      nightModeStyleEl.remove();
+      nightModeStyleEl = null;
+    }
+    document.documentElement?.removeAttribute('data-clgr-night');
+  }
+
+  function syncNightDarkMode() {
+    const rootEl = document.documentElement;
+    if (!rootEl) return;
+    if (liveFeatureSettings.nightDarkMode !== true) {
+      removeNightDarkMode();
+      return;
+    }
+    rootEl.setAttribute('data-clgr-night', 'true');
+    if (!nightModeStyleEl || !nightModeStyleEl.isConnected) {
+      nightModeStyleEl?.remove();
+      const style = document.createElement('style');
+      style.id = 'clgr-night-mode-style';
+      style.setAttribute('data-clgr-ui', 'true');
+      style.textContent = buildChessComNightModeCss();
+      (document.head || rootEl).appendChild(style);
+      nightModeStyleEl = style;
     }
   }
 
@@ -2842,6 +3866,7 @@
 
   async function checkGameAndAutoLaunch() {
     await ensureThemeStylesheetLoaded();
+    detectLoggedInUserFallback();
 
     try {
       const theme = extractExactChessComTheme(document, window);
@@ -2851,6 +3876,7 @@
     } catch {}
 
     syncSpectatorEvalBar();
+    syncAutoWatchSpectator();
     syncPuzzlesPageLauncher();
 
     let extracted = collectFinishedGamePayload();
@@ -2870,11 +3896,15 @@
     }
 
     const sig = extracted.payload.gameSignature;
+    if (liveFeatureSettings.analysisEnabled === false) {
+      removeInjectedButtons();
+      return;
+    }
     mountSingleReviewButton(sig);
 
     // Auto-open is strictly opt-in (OFF by default) so finished games never interrupt the user
     const isAnalysisPage = window.location.pathname.includes('/analysis/');
-    if (!isAnalysisPage && sig && sig !== lastAutoTriggeredSig && typeof chrome !== 'undefined' && chrome.storage?.local) {
+    if (!isAnalysisPage && liveFeatureSettings.analysisEnabled !== false && sig && sig !== lastAutoTriggeredSig && typeof chrome !== 'undefined' && chrome.storage?.local) {
       try {
         const stored = await chrome.storage.local.get(['reviewSettings']);
         const optIn =
@@ -2892,7 +3922,7 @@
     }
   }
 
-  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  if (typeof window !== 'undefined' && typeof document !== 'undefined' && window.top === window.self) {
     // Cleanly replace any prior/invalidated content-script instance on extension reload
     if (window.__CLGR_INSTANCE__ && typeof window.__CLGR_INSTANCE__.destroy === 'function') {
       try {
@@ -2908,13 +3938,20 @@
         const s = stored?.reviewSettings || {};
         liveFeatureSettings.spectatorEvalBar = s.spectatorEvalBar !== false;
         liveFeatureSettings.spectatorShowBestMove = s.spectatorShowBestMove !== false;
+        liveFeatureSettings.autoWatchGames = s.autoWatchGames === true;
+        liveFeatureSettings.nightDarkMode = s.nightDarkMode === true;
         liveFeatureSettings.puzzlesEnabled = s.puzzlesEnabled !== false;
+        liveFeatureSettings.analysisEnabled = s.analysisEnabled !== false;
+        liveFeatureSettings.spectatorExplainMove = s.spectatorExplainMove !== false;
         liveFeatureSettings.evalBarDepth = normalizeContentEvalBarDepth(s);
         if (typeof stored?.clgrLoggedInUser === 'string' && stored.clgrLoggedInUser.trim()) {
           cachedStoredChessComUser = stored.clgrLoggedInUser.trim();
         }
+        syncNightDarkMode();
         syncSpectatorEvalBar();
         syncPuzzlesPageLauncher();
+        if (liveFeatureSettings.analysisEnabled === false) removeInjectedButtons();
+        else scheduleCheck();
       }).catch(() => {});
     }
 
@@ -2923,7 +3960,15 @@
       const next = changes.reviewSettings.newValue || {};
       liveFeatureSettings.spectatorEvalBar = next.spectatorEvalBar !== false;
       liveFeatureSettings.spectatorShowBestMove = next.spectatorShowBestMove !== false;
+      liveFeatureSettings.autoWatchGames = next.autoWatchGames === true;
+      liveFeatureSettings.nightDarkMode = next.nightDarkMode === true;
       liveFeatureSettings.puzzlesEnabled = next.puzzlesEnabled !== false;
+      liveFeatureSettings.analysisEnabled = next.analysisEnabled !== false;
+      liveFeatureSettings.spectatorExplainMove = next.spectatorExplainMove !== false;
+      if (liveFeatureSettings.analysisEnabled === false) removeInjectedButtons();
+      else scheduleCheck();
+      if (liveFeatureSettings.spectatorExplainMove === false) removeSpectatorExplanation();
+      syncNightDarkMode();
       if (spectatorShadowEls?.bestToggleBtn) {
         const showBestOn = liveFeatureSettings.spectatorShowBestMove !== false;
         spectatorShadowEls.bestToggleBtn.classList.toggle('off', !showBestOn);
@@ -2986,6 +4031,7 @@
         }
         if (!prevOver && detail.isGameOver) {
           checkGameAndAutoLaunch();
+          syncAutoWatchSpectator();
         }
       }
     };
@@ -3030,6 +4076,7 @@
           if (check.allowed && check.fen === msg.fen) {
             renderSpectatorEvalVisuals(latestSpectatorEval, check.isFlipped);
             renderSpectatorBoardBestMove(latestSpectatorEval, check.fen, check.boardEl, check.isFlipped);
+            evaluateSpectatorSwing(latestSpectatorEval, check.boardEl);
           } else if (!check.allowed) {
             unmountSpectatorEvalBar();
           }
@@ -3085,24 +4132,55 @@
         lastSeenHref = window.location.href;
         dismissedFloatingForSig = null;
         dismissedPuzzlesLauncher = false;
+        autoWatchNavigated = false;
+        autoWatchCancelledForGame = null;
+        spectatorBlockedForSig = null;
+        prevSpectatorSettledEval = null;
+        removeSpectatorSwingAlert();
         window.dispatchEvent(new CustomEvent('CLGR_REQUEST_MAIN_WORLD_STATE'));
         checkGameAndAutoLaunch();
         return;
       }
       syncSpectatorEvalBar();
+      syncAutoWatchSpectator();
     }, 800);
+
+    const onGlobalKeydown = async (ev) => {
+      if (!ev || !ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+      if (String(ev.key || '').toLowerCase() !== 'd') return;
+      const originTarget = (typeof ev.composedPath === 'function' ? ev.composedPath()[0] : null) || ev.target;
+      const tag = String(originTarget?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || originTarget?.isContentEditable) return;
+      ev.preventDefault();
+      const nextVal = liveFeatureSettings.nightDarkMode !== true;
+      liveFeatureSettings.nightDarkMode = nextVal;
+      syncNightDarkMode();
+      try {
+        if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+          const stored = await chrome.storage.local.get(['reviewSettings']);
+          await chrome.storage.local.set({
+            reviewSettings: { ...(stored?.reviewSettings || {}), nightDarkMode: nextVal }
+          });
+        }
+      } catch {}
+    };
+    document.addEventListener('keydown', onGlobalKeydown);
 
     window.__CLGR_INSTANCE__ = {
       destroy() {
         clearTimeout(debounceTimer);
         clearInterval(spectatorHeartbeat);
+        removeSpectatorExplanation();
         observer.disconnect();
         unmountSpectatorEvalBar();
+        stopAutoWatchSpectator();
+        removeNightDarkMode();
         removePuzzlesPageLauncher();
         window.removeEventListener('CLGR_MAIN_WORLD_STATE', onMainWorldState);
         window.removeEventListener('resize', onViewportChange);
         window.removeEventListener('scroll', onViewportChange);
         document.removeEventListener('click', onDocClickCloseSpectatorMenu);
+        document.removeEventListener('keydown', onGlobalKeydown);
         try {
           if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
             chrome.storage.onChanged.removeListener(onStorageChanged);
@@ -3116,7 +4194,9 @@
     };
 
     window.dispatchEvent(new CustomEvent('CLGR_REQUEST_MAIN_WORLD_STATE'));
-    scheduleCheck();
+    if (typeof chrome === 'undefined' || !chrome.storage?.local) {
+      scheduleCheck();
+    }
   }
 
   if (typeof module !== 'undefined' && module.exports) {
@@ -3133,7 +4213,12 @@
       formatTenthsToClkTag,
       buildPgnString,
       buildSpectatorArrowPath,
-      buildSpectatorBestMoveOverlaySvgMarkup
+      buildSpectatorBestMoveOverlaySvgMarkup,
+      getExactBoardGridRect,
+      buildChessComNightModeCss,
+      findNextGameIdInPresence,
+      findLiveGameIdInGamelist,
+      explainBestMoveText
     };
   }
 })();

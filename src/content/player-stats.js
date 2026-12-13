@@ -435,13 +435,53 @@
     };
   }
 
+  /**
+   * Takes the most recent `limit` games of `username` (by end time, enabled modes only) and
+   * averages the Chess.com accuracy of those that were analyzed.
+   * Returns how many games were in the window and how many of them had accuracy data.
+   */
+  function computeSampleAccuracy(games, username, enabledModes, limit) {
+    const targetLower = String(username || '').toLowerCase();
+    const modes = Array.isArray(enabledModes) ? enabledModes : GAME_MODES;
+    const mine = [];
+    for (const g of Array.isArray(games) ? games : []) {
+      if (!g || !g.white || !g.black || !g.mode || !modes.includes(g.mode)) continue;
+      const side =
+        String(g.white.username || '').toLowerCase() === targetLower
+          ? g.white
+          : String(g.black.username || '').toLowerCase() === targetLower
+            ? g.black
+            : null;
+      if (side && side.result) mine.push({ endTime: g.endTime || 0, accuracy: side.accuracy });
+    }
+    mine.sort((a, b) => b.endTime - a.endTime);
+    const windowGames = limit > 0 ? mine.slice(0, limit) : mine;
+    let sum = 0;
+    let analyzed = 0;
+    for (const g of windowGames) {
+      if (Number.isFinite(g.accuracy)) {
+        sum += g.accuracy;
+        analyzed++;
+      }
+    }
+    return {
+      accuracy: analyzed ? Math.round(sum / analyzed) : undefined,
+      count: analyzed,
+      total: windowGames.length
+    };
+  }
+
   function aggregateWindowStats(games, username, enabledModes) {
     const out = {
       wins: 0,
       losses: 0,
       draws: 0,
       games: 0,
-      analyzedGames: 0
+      analyzedGames: 0,
+      colorSplit: {
+        white: { wins: 0, losses: 0, draws: 0, games: 0 },
+        black: { wins: 0, losses: 0, draws: 0, games: 0 }
+      }
     };
     const targetLower = String(username || '').toLowerCase();
     const modes = Array.isArray(enabledModes) ? enabledModes : GAME_MODES;
@@ -450,12 +490,9 @@
 
     for (const game of Array.isArray(games) ? games : []) {
       if (!game || !game.white || !game.black) continue;
-      const side =
-        game.white.username.toLowerCase() === targetLower
-          ? game.white
-          : game.black.username.toLowerCase() === targetLower
-            ? game.black
-            : null;
+      const isWhite = game.white.username.toLowerCase() === targetLower;
+      const isBlack = !isWhite && game.black.username.toLowerCase() === targetLower;
+      const side = isWhite ? game.white : isBlack ? game.black : null;
       if (!side) continue;
       if (!out.device && side.client) {
         out.device = parseClientDevice(side.client);
@@ -465,6 +502,9 @@
       if (!statField) continue;
       out[statField]++;
       out.games++;
+      const colorBucket = isWhite ? out.colorSplit.white : out.colorSplit.black;
+      colorBucket[statField]++;
+      colorBucket.games++;
       if (side.accuracy !== undefined && Number.isFinite(side.accuracy)) {
         accuracySum += side.accuracy;
         out.analyzedGames++;
@@ -774,7 +814,7 @@
     reload() {
       if (this.status === 'loading') return;
       this.generation++;
-      this.previous = this.result.archived;
+      this.previous = this.result.totalArchived ?? this.result.archived;
       this.result = { modes: {}, fetchedAt: 0 };
       this.loaded = 0;
       this.total = this.previous;
@@ -801,6 +841,12 @@
             0
           );
         }
+        // Expire caches older than 24h or legacy >1,000-game full caches
+        const isExpired = cached.fetchedAt && Date.now() - cached.fetchedAt > 24 * 60 * 60 * 1000;
+        if (isExpired || (cached.archived > 1000 && !cached.sampledLastTenPercent)) {
+          this.previous = cached.totalArchived ?? cached.archived;
+          return;
+        }
         this.result = cached;
         this.loaded = this.total = cached.archived;
         this.status = 'done';
@@ -811,22 +857,61 @@
     async run(gen) {
       const isCurrent = () => gen === this.generation;
       try {
-        const uuid = await this.patiently(() => fetchPlayerUuid(this.username), isCurrent);
+        const [uuid, lifetime] = await Promise.all([
+          this.patiently(() => fetchPlayerUuid(this.username), isCurrent),
+          fetchLifetimeStats(this.username).catch(() => null)
+        ]);
+        if (!isCurrent()) throw new CancelledOperationError();
+
+        let lifetimeTotal = 0;
+        if (lifetime && typeof lifetime === 'object') {
+          for (const modeData of Object.values(lifetime)) {
+            lifetimeTotal += (modeData?.wins || 0) + (modeData?.losses || 0) + (modeData?.draws || 0);
+          }
+        }
+
+        let sampleCap = null;
+        const initTotal = Math.max(lifetimeTotal, this.knownTotal || 0, this.previous || 0);
+        if (initTotal > 1000) {
+          sampleCap = Math.max(100, Math.ceil(initTotal * 0.1));
+          this.result.sampledLastTenPercent = true;
+          this.result.totalArchived = initTotal;
+          this.total = sampleCap;
+          this.emit();
+        }
+
         for (;;) {
           if (!isCurrent()) throw new CancelledOperationError();
+          const pageSize = sampleCap !== null ? Math.min(500, Math.max(50, sampleCap - this.loaded)) : 500;
           const { games, received, total } = await this.patiently(
-            () => fetchGamesPage(this.username, uuid, this.page, 500),
+            () => fetchGamesPage(this.username, uuid, this.page, pageSize),
             isCurrent
           );
           if (!isCurrent()) throw new CancelledOperationError();
-          this.addGames(games);
-          this.loaded += received;
-          const totalCandidates = [total, this.total, this.previous].filter(
-            (v) => Boolean(v) && v >= this.loaded
-          );
-          this.total = totalCandidates.length ? Math.max(...totalCandidates) : undefined;
+
+          // Fallback if lifetime stats were unavailable but archive pagination reported total > 1,000
+          if (sampleCap === null && Number.isFinite(total) && total > 1000) {
+            sampleCap = Math.max(100, Math.ceil(total * 0.1));
+            this.result.sampledLastTenPercent = true;
+            this.result.totalArchived = total;
+          }
+
+          const remaining = sampleCap !== null ? Math.max(0, sampleCap - this.loaded) : games.length;
+          const batch = remaining < games.length ? games.slice(0, remaining) : games;
+          this.addGames(batch);
+          this.loaded += sampleCap !== null ? Math.min(received, remaining) : received;
+
+          if (sampleCap !== null) {
+            this.total = sampleCap;
+          } else {
+            const totalCandidates = [total, this.total, this.previous].filter(
+              (v) => Boolean(v) && v >= this.loaded
+            );
+            this.total = totalCandidates.length ? Math.max(...totalCandidates) : undefined;
+          }
+
           this.page++;
-          if (received < 500) break;
+          if (received < pageSize || (sampleCap !== null && this.loaded >= sampleCap)) break;
           this.emit();
         }
         this.result.fetchedAt = Date.now();
@@ -1523,6 +1608,7 @@
       settingsBtn.title = 'Settings';
       settingsBtn.setAttribute('aria-label', 'Open player stats settings');
       settingsBtn.addEventListener('click', () => {
+        this.dropAllTime();
         this.mode = 'settings';
         this.render(view);
       });
@@ -1568,6 +1654,13 @@
         this.makeRow(this.makeAccuracyLabel(), stats.accuracy === undefined ? '–' : `${stats.accuracy}%`),
         el('div', 'clgr-ps-muted clgr-ps-small', accSub)
       );
+
+      const cs = stats.colorSplit;
+      if (cs && stats.games >= 2 && (cs.white.games > 0 || cs.black.games > 0)) {
+        const fmtPct = (b) =>
+          b.games > 0 ? `${Math.round(((b.wins + b.draws * 0.5) / b.games) * 100)}% (${b.games})` : '–';
+        windowSec.append(this.makeRow('White / Black', `W ${fmtPct(cs.white)} · B ${fmtPct(cs.black)}`));
+      }
 
       if (stats.games > 0 && Array.isArray(stats.recentForm) && stats.recentForm.length > 0) {
         const formLeft = el('span', 'clgr-ps-muted', 'Recent form');
@@ -1835,15 +1928,19 @@
       if (st.status === 'done') {
         const sub = st.games
           ? st.analyzed
-            ? `Based on ${st.analyzed.toLocaleString('en-US')} out of ${st.games.toLocaleString('en-US')} ${st.games === 1 ? 'game' : 'games'}`
-            : `None of the ${formatCount(st.games, 'game')} were analyzed`
+            ? st.sampledLastTenPercent
+              ? `Based on ${st.analyzed.toLocaleString('en-US')} analyzed in last 10% (${st.games.toLocaleString('en-US')} games)`
+              : `Based on ${st.analyzed.toLocaleString('en-US')} out of ${st.games.toLocaleString('en-US')} ${st.games === 1 ? 'game' : 'games'}`
+            : st.sampledLastTenPercent
+              ? `None of the last 10% (${formatCount(st.games, 'game')}) were analyzed`
+              : `None of the ${formatCount(st.games, 'game')} were analyzed`
           : 'No rated games';
         const footer = el('div', 'clgr-ps-row clgr-ps-row--footer');
         const showDefault = () => {
           footer.replaceChildren(
             el('div', 'clgr-ps-muted clgr-ps-small', sub),
-            this.makeActionBtn('Update', 'Load all games again', () =>
-              st.loaded >= 10000 ? showConfirm() : loaderHandle.reload()
+            this.makeActionBtn('Update', 'Analyze recent games & refresh accuracy', () =>
+              loaderHandle.reload()
             )
           );
         };
@@ -1992,9 +2089,18 @@
 
     start() {
       this.observer = new MutationObserver((mutations) => {
+        const isOwnNode = (n) =>
+          Boolean(n && n.nodeType === 1 && (n.getAttribute?.('data-clgr-ui') === 'true' || n.closest?.('[data-clgr-ui="true"]')));
         const touchedOwnOnly =
           mutations.length > 0 &&
-          mutations.every((m) => m.target?.closest?.('[data-clgr-ui="true"]'));
+          mutations.every((m) => {
+            if (isOwnNode(m.target)) return true;
+            if (m.type === 'childList') {
+              const nodes = [...Array.from(m.addedNodes), ...Array.from(m.removedNodes)];
+              if (nodes.length > 0 && nodes.every(isOwnNode)) return true;
+            }
+            return false;
+          });
         if (touchedOwnOnly) return;
 
         if (SIDES.some((side) => this.renderedPills[side] && !this.renderedPills[side].isConnected)) {
@@ -2076,9 +2182,14 @@
       if (mountTarget.closest?.('[data-clgr-ui="true"]')) return;
 
       const s = this.settings;
-      if (!s.enabled || (s.hideOwnStats && side === 'bottom')) {
+      const me = this.resolveLoggedInUser();
+      const isSelf = me
+        ? username.toLowerCase() === me.toLowerCase()
+        : side === 'bottom' && !/^\/(watch|tv|events)(\/|$)/i.test(this.doc.location?.pathname || '');
+      if (!s.enabled || (s.hideOwnStats && isSelf)) {
         removePillBySide(side, this.doc);
         delete this.renderedPills[side];
+        this.tooltip.update(side);
         return;
       }
 
@@ -2088,6 +2199,7 @@
         if (existing && existing.dataset.user !== username) {
           existing.remove();
           delete this.renderedPills[side];
+          this.tooltip.update(side);
         }
         return;
       }
@@ -2096,7 +2208,6 @@
       const stats = aggregateWindowStats(windowGames, username, s.gameModes);
       const delta = this.deltas.get(lower);
       const joined = this.getJoinDate(username);
-      const me = this.resolveLoggedInUser();
       const h2hState =
         s.showH2h !== false && me && me.toLowerCase() !== lower
           ? this.getHeadToHead(username, me)
@@ -2299,6 +2410,8 @@
         loader = new AllTimeAccuracyLoader(username);
         this.accuracyLoaders.set(lower, loader);
       }
+      const recTotal = this.recordedTotals.get(lower);
+      if (recTotal) loader.knownTotal = recTotal;
       return {
         ready: loader.whenReady(),
         start: () => loader.start(),
@@ -2324,7 +2437,8 @@
             total: loader.total ?? knownTotal,
             accuracy: analyzed ? Math.round(sum / analyzed) : undefined,
             analyzed,
-            games
+            games,
+            sampledLastTenPercent: Boolean(loader.result.sampledLastTenPercent)
           };
         }
       };
@@ -2374,7 +2488,7 @@
         const username = findSideUsernameText(side, this.doc);
         if (!username) continue;
         const cachedGames = this.gamesCache.get(this.cacheKey(username))?.games;
-        if (!(gameId && cachedGames?.some((g) => g.id === gameId))) {
+        if (!(gameId && cachedGames?.some((g) => String(g.id) === String(gameId)))) {
           this.refreshAfterGame(username, gameId);
         }
       }
@@ -2409,7 +2523,7 @@
                 }
               }
             }
-            const match = gameId ? latest.find((g) => g.id === gameId) : added[0];
+            const match = gameId ? latest.find((g) => String(g.id) === String(gameId)) : added[0];
             if (!match) return retry();
             if (added.includes(match)) {
               this.lifetimeCache.delete(username.toLowerCase());
@@ -2449,7 +2563,7 @@
 
   /* -------------------- Bootstrap & Clean Lifecycle -------------------- */
 
-  if (typeof window !== 'undefined' && typeof document !== 'undefined' && document.body) {
+  if (typeof window !== 'undefined' && typeof document !== 'undefined' && document.body && window.top === window.self) {
     if (
       window.__CLGR_PLAYER_STATS_INSTANCE__ &&
       typeof window.__CLGR_PLAYER_STATS_INSTANCE__.destroy === 'function'
@@ -2461,17 +2575,21 @@
 
     let controller = null;
     let onStorageChanged = null;
+    let destroyed = false;
 
     readSettingsFromStorage().then(async (settings) => {
+      if (destroyed) return;
       controller = new PlayerStatsController(settings, document);
       try {
         if (typeof chrome !== 'undefined' && chrome.storage?.local) {
           const userRes = await chrome.storage.local.get(['clgrLoggedInUser']);
+          if (destroyed) return;
           if (userRes?.clgrLoggedInUser) {
             controller.setLoggedInUser(userRes.clgrLoggedInUser);
           }
         }
       } catch {}
+      if (destroyed) return;
       controller.start();
 
       onStorageChanged = (changes, area) => {
@@ -2493,6 +2611,7 @@
 
     window.__CLGR_PLAYER_STATS_INSTANCE__ = {
       destroy() {
+        destroyed = true;
         try {
           if (onStorageChanged && typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
             chrome.storage.onChanged.removeListener(onStorageChanged);
@@ -2518,6 +2637,7 @@
       computeHeadToHead,
       parseClientDevice,
       aggregateWindowStats,
+      computeSampleAccuracy,
       computeAccountAge,
       formatRelativeAge
     };

@@ -17,6 +17,9 @@
     getDefaultAvatarSvg,
     getPieceSvg,
     getPieceHtml,
+    NIGHT_DARK_BOARD_COLORS,
+    getNightDarkBoardDataUri,
+    buildNightDarkPieceUrlMap,
     getFigurineSvg,
     getCoachAvatarSvg,
     buildMonotoneEvalSvgPath,
@@ -189,6 +192,9 @@
     variationLastMove: null,
     retryMode: false,
     retryTargetPly: null,
+    retryShowBestMove: false,
+    retrySolved: false,
+    retryRunId: 0,
     drillActive: false,
     drillQueue: [],
     drillIndex: 0,
@@ -406,6 +412,7 @@
   }
 
   function applySyncedChessComTheme(themeObj = {}) {
+    state.lastSyncedThemeObj = { ...themeObj };
     let rawSlug = resolveBoardThemeKey(themeObj.boardTheme || state.activeTheme || 'green');
 
     // If the board came from assets-themes.chess.com with custom coordinate colors, match to our 31 themes for the label
@@ -448,11 +455,16 @@
     });
     updateSoundNavButton();
 
-    const rootStyle = document.documentElement.style;
-    rootStyle.setProperty('--sq-light', themeObj.coordLightColor || preset.light);
-    rootStyle.setProperty('--sq-dark', themeObj.coordDarkColor || preset.dark);
+    const useNightBoard = state.settings.nightDarkMode === true;
+    if (useNightBoard) {
+      state.activePieceUrls = buildNightDarkPieceUrlMap();
+    }
 
-    let hl = themeObj.highlightColor || preset.highlight || 'rgba(255, 255, 51, 0.5)';
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--sq-light', useNightBoard ? NIGHT_DARK_BOARD_COLORS.light : (themeObj.coordLightColor || preset.light));
+    rootStyle.setProperty('--sq-dark', useNightBoard ? NIGHT_DARK_BOARD_COLORS.dark : (themeObj.coordDarkColor || preset.dark));
+
+    let hl = useNightBoard ? NIGHT_DARK_BOARD_COLORS.highlight : (themeObj.highlightColor || preset.highlight || 'rgba(255, 255, 51, 0.5)');
     if (/^#[0-9a-f]{6}$/i.test(hl)) {
       const r = parseInt(hl.slice(1, 3), 16);
       const g = parseInt(hl.slice(3, 5), 16);
@@ -461,14 +473,17 @@
     }
     rootStyle.setProperty('--sq-highlight', hl);
 
-    if (boardImg) {
-      rootStyle.setProperty('--board-bg-image', `url("${boardImg}")`);
+    const effectiveBoardImg = useNightBoard ? getNightDarkBoardDataUri() : boardImg;
+    if (effectiveBoardImg) {
+      rootStyle.setProperty('--board-bg-image', `url("${effectiveBoardImg}")`);
       els.board.classList.add('has-board-image');
-      const probe = new Image();
-      probe.onerror = () => {
-        els.board.classList.remove('has-board-image');
-      };
-      probe.src = boardImg;
+      if (!useNightBoard) {
+        const probe = new Image();
+        probe.onerror = () => {
+          els.board.classList.remove('has-board-image');
+        };
+        probe.src = effectiveBoardImg;
+      }
     } else {
       els.board.classList.remove('has-board-image');
     }
@@ -658,37 +673,27 @@
     return { col, row };
   }
 
-  function renderBoard() {
-    const fen = getDisplayedFen();
-    const game = new ChessGame(fen);
-
-    let lastMove = null;
-    let activeClassification = null;
+  function computeActiveBestArrowMove() {
     let bestArrowMove = null;
-
     if (state.playEngineActive) {
-      const lastEntry = state.playEngineHistory[state.playEngineHistory.length - 1];
-      lastMove = lastEntry ? { from: lastEntry.move.from, to: lastEntry.move.to } : null;
       bestArrowMove = state.playEngineHintUci || null;
+    } else if (state.retryMode && state.retryShowBestMove && state.retryTargetPly) {
+      const analyzedRetry = state.reviewReport?.moves?.[state.retryTargetPly - 1];
+      bestArrowMove = analyzedRetry?.evalBefore?.bestMoveUci || null;
     } else if (state.variationFen) {
-      lastMove = state.variationLastMove;
       if (state.variationEval?.bestMoveUci) {
         bestArrowMove = state.variationEval.bestMoveUci;
       }
     } else if (state.currentPly > 0 && state.parsedGame) {
-      const m = state.parsedGame.moves[state.currentPly - 1];
-      lastMove = { from: m.from, to: m.to };
       const analyzed = state.reviewReport?.moves?.[state.currentPly - 1];
-      if (analyzed) {
-        activeClassification = analyzed.classification;
-        if (
-          state.activeTab === 'review' &&
-          analyzed.evalBefore?.bestMoveUci &&
-          analyzed.evalBefore.bestMoveUci !== analyzed.uci &&
-          !state.retryMode
-        ) {
-          bestArrowMove = analyzed.evalBefore.bestMoveUci;
-        }
+      if (
+        analyzed &&
+        state.activeTab === 'review' &&
+        analyzed.evalBefore?.bestMoveUci &&
+        analyzed.evalBefore.bestMoveUci !== analyzed.uci &&
+        !state.retryMode
+      ) {
+        bestArrowMove = analyzed.evalBefore.bestMoveUci;
       }
       if (state.activeTab === 'moves') {
         bestArrowMove =
@@ -703,6 +708,52 @@
         null;
     } else if (state.reviewSubView === 'move-by-move' && state.reviewReport?.startEval?.bestMoveUci) {
       bestArrowMove = state.reviewReport.startEval.bestMoveUci;
+    }
+    return bestArrowMove;
+  }
+
+  function refreshBoardArrowsOnly() {
+    const bestArrowMove = computeActiveBestArrowMove();
+    const baseArrows = [];
+    if (
+      bestArrowMove &&
+      (state.settings.showBestMove !== false ||
+        (state.playEngineActive && state.playEngineHintUci) ||
+        (state.retryMode && state.retryShowBestMove))
+    ) {
+      baseArrows.push({ uci: bestArrowMove, type: 'best' });
+    }
+    if (state.previewArrowUci) baseArrows.push({ uci: state.previewArrowUci, type: 'preview' });
+    renderArrows(baseArrows);
+    renderUserArrows();
+  }
+
+  function renderBoard() {
+    // Never destroy square DOM nodes mid-drag (prevents dropped drags/clicks during live engine ticks)
+    if (state.dragFromSq) {
+      refreshBoardArrowsOnly();
+      return;
+    }
+
+    const fen = getDisplayedFen();
+    const game = new ChessGame(fen);
+
+    let lastMove = null;
+    let activeClassification = null;
+    const bestArrowMove = computeActiveBestArrowMove();
+
+    if (state.playEngineActive) {
+      const lastEntry = state.playEngineHistory[state.playEngineHistory.length - 1];
+      lastMove = lastEntry ? { from: lastEntry.move.from, to: lastEntry.move.to } : null;
+    } else if (state.variationFen) {
+      lastMove = state.variationLastMove;
+    } else if (state.currentPly > 0 && state.parsedGame) {
+      const m = state.parsedGame.moves[state.currentPly - 1];
+      lastMove = { from: m.from, to: m.to };
+      const analyzed = state.reviewReport?.moves?.[state.currentPly - 1];
+      if (analyzed) {
+        activeClassification = analyzed.classification;
+      }
     }
 
     const checkColor = game.inCheck(game.turn) ? game.turn : null;
@@ -845,7 +896,7 @@
     }
 
     const baseArrows = [];
-    if (bestArrowMove && (state.settings.showBestMove !== false || (state.playEngineActive && state.playEngineHintUci))) {
+    if (bestArrowMove && (state.settings.showBestMove !== false || (state.playEngineActive && state.playEngineHintUci) || (state.retryMode && state.retryShowBestMove))) {
       baseArrows.push({ uci: bestArrowMove, type: 'best' });
     }
     if (state.previewArrowUci) baseArrows.push({ uci: state.previewArrowUci, type: 'preview' });
@@ -1027,12 +1078,17 @@
       /^(https?:\/\/|data:image\/)/i.test(avatarUrl.trim())
         ? avatarUrl.trim()
         : null;
+    const avatarKey = safeUrl ? `url:${safeUrl}` : `svg:${color}`;
+    if (el.dataset.avatarKey === avatarKey) return;
+    el.dataset.avatarKey = avatarKey;
+
     if (safeUrl) {
       el.innerHTML = '';
       const img = document.createElement('img');
       img.src = safeUrl;
       img.alt = altName ? String(altName) : '';
       img.addEventListener('error', () => {
+        el.dataset.avatarKey = `svg:${color}`;
         el.innerHTML = getDefaultAvatarSvg(color);
       });
       el.appendChild(img);
@@ -1379,7 +1435,7 @@
       return;
     }
 
-    if (state.retryMode && state.retryTargetPly) {
+    if (state.retryMode && state.retryTargetPly && !state.retrySolved) {
       await handleRetryMoveAttempt(moveRes);
       return;
     }
@@ -1423,17 +1479,19 @@
           thinking: !isDone
         });
         renderEngineLines(evalRes.pvLines, dm.moves, targetFen, dm);
-        renderBoard();
+        refreshBoardArrowsOnly();
       }
     );
   }
 
   async function handleRetryMoveAttempt(moveRes) {
     const analyzed = state.reviewReport?.moves?.[state.retryTargetPly - 1];
-    if (!analyzed) return;
+    if (!analyzed || state.retrySolved) return;
 
+    const runId = ++state.retryRunId;
     const bestUci = analyzed.evalBefore?.bestMoveUci;
     const markSolved = (msg) => {
+      state.retrySolved = true;
       els.retryMessage.textContent = msg;
       state.variationFen = moveRes.fenAfter;
       state.variationLastMove = { from: moveRes.from, to: moveRes.to };
@@ -1458,14 +1516,19 @@
 
     els.retryMessage.textContent = `Evaluating ${moveRes.san}...`;
     const evalAfterTry = await state.enginePool.analyzeSingle(moveRes.fenAfter, {
-      depth: Math.min(state.settings.depth, 14),
+      depth: Math.min(state.settings.depth || 8, 12),
+      depthUnit: 'moves',
       multiPv: 2
     });
+    if (!evalAfterTry || evalAfterTry.aborted || !state.retryMode || runId !== state.retryRunId) {
+      return;
+    }
     const epBefore = analyzed.classification.epBefore;
     const epTry = window.AnalyzerModule.evalToPlayerExpectedPoints(
       evalAfterTry.cp,
       evalAfterTry.mate,
-      moveRes.color
+      moveRes.color,
+      evalAfterTry.wdl
     );
     const loss = epBefore - epTry;
 
@@ -1478,9 +1541,23 @@
     }
   }
 
+  function showRetryBestMove() {
+    if (!state.retryMode || !state.retryTargetPly) return;
+    const analyzed = state.reviewReport?.moves?.[state.retryTargetPly - 1];
+    const bestUci = analyzed?.evalBefore?.bestMoveUci;
+    if (!bestUci) return;
+    state.retryShowBestMove = true;
+    const bestSan = analyzed.evalBefore?.bestMoveSan || bestUci;
+    els.retryMessage.textContent = `Best move: ${bestSan} (${bestUci.slice(0, 2)}→${bestUci.slice(2, 4)})`;
+    renderBoard();
+  }
+
   function exitRetryMode() {
+    state.retryRunId++;
     state.retryMode = false;
     state.retryTargetPly = null;
+    state.retryShowBestMove = false;
+    state.retrySolved = false;
     state.variationFen = null;
     state.variationLastMove = null;
     els.retryBanner.classList.add('hidden');
@@ -1494,7 +1571,12 @@
 
   function getUserMistakePlies() {
     const moves = state.reviewReport?.moves || [];
-    const userColor = state.isFlipped ? 'b' : 'w';
+    const userColor =
+      state.rawPayload?.orientation === 'black'
+        ? 'b'
+        : state.rawPayload?.orientation === 'white'
+          ? 'w'
+          : (state.isFlipped ? 'b' : 'w');
     const userMistakes = moves
       .filter((m) => m.color === userColor && ['blunder', 'mistake', 'miss'].includes(m.classification?.key))
       .map((m) => m.ply);
@@ -1519,8 +1601,11 @@
     }
     stopFollowUp();
     state.currentPly = ply;
+    state.retryRunId++;
     state.retryMode = true;
     state.retryTargetPly = ply;
+    state.retryShowBestMove = false;
+    state.retrySolved = false;
     state.variationFen = analyzed.fenBefore;
     state.variationLastMove = null;
     setReviewSubView('move-by-move');
@@ -1702,6 +1787,7 @@
   }
 
   async function handlePlayEngineUserMove(moveRes) {
+    state.playEngineRunId++;
     const fenBefore = state.playEngineFen;
     state.playEngineHistory.push({ fenBefore, fenAfter: moveRes.fenAfter, move: moveRes });
     state.playEngineFen = moveRes.fenAfter;
@@ -1790,6 +1876,9 @@
     state.playEngineFen = lastPopped ? lastPopped.fenBefore : state.playEngineStartFen;
     updatePlayEngineStatusText();
     renderBoard();
+    if (!state.playEngineGameOver && state.playEngineFen && new ChessGame(state.playEngineFen).turn !== state.playEngineUserColor) {
+      void triggerPlayEngineReply(state.playEngineRunId);
+    }
   }
 
   function swapPlayEngineSide() {
@@ -1799,6 +1888,7 @@
     state.playEngineHintUci = null;
     state.selectedSq = null;
     state.legalTargets = [];
+    if (state.enginePool) state.enginePool.stopLive();
     state.playEngineUserColor = state.playEngineUserColor === 'w' ? 'b' : 'w';
     updatePlayEngineStatusText();
     renderBoard();
@@ -1978,13 +2068,13 @@
       item.addEventListener('mouseenter', () => {
         if (line.pvUci?.[0]) {
           state.previewArrowUci = line.pvUci[0];
-          renderBoard();
+          refreshBoardArrowsOnly();
         }
       });
       item.addEventListener('mouseleave', () => {
         if (state.previewArrowUci) {
           state.previewArrowUci = null;
-          renderBoard();
+          refreshBoardArrowsOnly();
         }
       });
       item.addEventListener('click', () => {
@@ -2065,7 +2155,7 @@
           thinking: !isDone
         });
         renderEngineLines(evalRes.pvLines, dm.moves, fen, dm);
-        renderBoard();
+        refreshBoardArrowsOnly();
       }
     );
   }
@@ -2638,6 +2728,7 @@
 
   function goToPly(ply, switchToMoveByMove = false) {
     if (!state.parsedGame) return;
+    state.dragFromSq = null;
     stopFollowUp();
     clearUserDrawings();
     if (state.playEngineActive) exitPlayEngineMode(true);
@@ -2841,8 +2932,10 @@
         const prev = byId.get(fresh.id);
         byId.set(fresh.id, prev ? { ...fresh, solvedCount: prev.solvedCount || 0, lastSolvedAt: prev.lastSolvedAt || 0 } : fresh);
       }
+      const getCreatedTs = (item) =>
+        item?.meta?.createdAt || (item?.meta?.savedAt ? Date.parse(item.meta.savedAt) : 0) || 0;
       const merged = Array.from(byId.values())
-        .sort((a, b) => (b.meta?.createdAt || 0) - (a.meta?.createdAt || 0))
+        .sort((a, b) => getCreatedTs(b) - getCreatedTs(a))
         .slice(0, 300);
       await storageSet({ myMistakePuzzles: merged });
     } catch {}
@@ -2995,8 +3088,19 @@
     state.parsedGame = parsed;
     state.reviewReport = null;
     state.currentPly = 0;
+    state.dragFromSq = null;
     state.variationFen = null;
+    state.variationEval = null;
+    state.variationLastMove = null;
     state.retryMode = false;
+    state.retrySolved = false;
+    state.retryRunId = (state.retryRunId || 0) + 1;
+    state.drillActive = false;
+    state.drillQueue = [];
+    clearUserDrawings();
+    els.variationBanner?.classList.add('hidden');
+    els.retryBanner?.classList.add('hidden');
+    els.drillBanner?.classList.add('hidden');
     closePromotionChooser();
     setReviewSubView('overview');
 
@@ -3054,11 +3158,16 @@
         ...cachedMeta
       };
       payload.id = gameId;
-      const updated = [entry, ...list].slice(0, 30);
+      const combined = [entry, ...list];
+      const updated = combined.slice(0, 30);
+      const droppedIds = combined.slice(30).map((g) => g?.id).filter(Boolean);
       await storageSet({
         recentGames: updated,
         [`game_${gameId}`]: entry
       });
+      if (droppedIds.length > 0) {
+        await storageRemoveKeys(droppedIds.map((id) => `game_${id}`));
+      }
     }
   }
 
@@ -3116,6 +3225,10 @@
   function populateSettingsForm() {
     renderThemeModalGrid();
     populateWorkersSelect();
+    const nightModeCheckbox = document.getElementById('setting-night-mode');
+    if (nightModeCheckbox) {
+      nightModeCheckbox.checked = state.settings.nightDarkMode === true;
+    }
     document.getElementById('setting-auto-open').checked =
       state.settings.autoOpenOnFinish === true && state.settings.userExplicitAutoOpen === true;
     document.getElementById('setting-play-sounds').checked =
@@ -3145,6 +3258,7 @@
     const rawWorkers = document.getElementById('setting-workers').value;
     const parsedWorkers = rawWorkers === 'auto' ? 'auto' : (parseInt(rawWorkers, 10) || 'auto');
     const autoOpenChecked = document.getElementById('setting-auto-open').checked;
+    const nightDarkMode = Boolean(document.getElementById('setting-night-mode')?.checked);
     const rawEvalDepth = document.getElementById('setting-eval-depth')?.value || '18';
     const parsedEvalDepth = rawEvalDepth === 'infinite' ? 'infinite' : (parseInt(rawEvalDepth, 10) || 18);
 
@@ -3152,6 +3266,7 @@
       ...state.settings,
       autoOpenOnFinish: autoOpenChecked,
       userExplicitAutoOpen: autoOpenChecked,
+      nightDarkMode,
       playSounds: document.getElementById('setting-play-sounds').checked,
       depth: parseInt(document.getElementById('setting-depth').value, 10) || 8,
       evalBarDepth: parsedEvalDepth,
@@ -3163,6 +3278,12 @@
       userExplicitPopupMode: false
     };
     syncEvalDepthMenuActive();
+    applySyncedChessComTheme(state.lastSyncedThemeObj || {
+      boardTheme: state.activeTheme,
+      boardImageUrl: state.activeBoardImageUrl,
+      pieceSet: state.activePieceSet
+    });
+    renderBoard();
     soundManager.setEnabled(state.settings.playSounds !== false);
     updateSoundNavButton();
     if (state.enginePool) {
@@ -3204,6 +3325,8 @@
       if (statusCallback) statusCallback('No PGN available to export.');
       return;
     }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 6000) : null;
     try {
       const res = await fetch('https://lichess.org/api/import', {
         method: 'POST',
@@ -3211,7 +3334,8 @@
           'Content-Type': 'application/x-www-form-urlencoded',
           Accept: 'application/json'
         },
-        body: `pgn=${encodeURIComponent(cleanPgn)}`
+        body: `pgn=${encodeURIComponent(cleanPgn)}`,
+        ...(controller ? { signal: controller.signal } : {})
       });
       if (res.ok) {
         const data = await res.json();
@@ -3221,7 +3345,9 @@
           return;
         }
       }
-    } catch {}
+    } catch {} finally {
+      if (timer) clearTimeout(timer);
+    }
 
     try {
       await navigator.clipboard.writeText(cleanPgn);
@@ -3281,16 +3407,83 @@
     });
 
     if (statsBar) {
-      const reviewed = allList.filter((g) => g.cachedAccuracy);
+      const reviewed = allList.filter(
+        (g) => g.cachedAccuracy && Number.isFinite(g.cachedAccuracy.w) && Number.isFinite(g.cachedAccuracy.b)
+      );
       if (reviewed.length > 0) {
         const avgAcc =
           reviewed.reduce((sum, g) => {
             const sideAcc = g.orientation === 'black' ? g.cachedAccuracy.b : g.cachedAccuracy.w;
-            return sum + (sideAcc || 0);
+            return sum + (Number.isFinite(sideAcc) ? sideAcc : 0);
           }, 0) / reviewed.length;
         statsBar.textContent = `${allList.length} saved · Avg ${avgAcc.toFixed(1)}%`;
       } else {
         statsBar.textContent = `${allList.length} saved`;
+      }
+    }
+
+    // Render Accuracy Trend Sparkline + Opening Stats Breakdown inside Recent Library
+    let insightsEl = document.getElementById('recent-insights-panel');
+    if (!insightsEl && wrap && container) {
+      insightsEl = document.createElement('div');
+      insightsEl.id = 'recent-insights-panel';
+      insightsEl.className = 'recent-insights-panel hidden';
+      wrap.insertBefore(insightsEl, container);
+    }
+    if (insightsEl) {
+      const reviewed = allList.filter(
+        (g) => g.cachedAccuracy && Number.isFinite(g.cachedAccuracy.w) && Number.isFinite(g.cachedAccuracy.b)
+      );
+      if (reviewed.length >= 2) {
+        const pts = reviewed
+          .slice(0, 15)
+          .reverse()
+          .map((g) => (g.orientation === 'black' ? g.cachedAccuracy.b : g.cachedAccuracy.w));
+        const minV = Math.max(0, Math.min(...pts) - 5);
+        const maxV = Math.min(100, Math.max(...pts) + 5);
+        const span = Math.max(10, maxV - minV);
+        const w = 180;
+        const h = 34;
+        const coords = pts.map((v, i) => {
+          const x = pts.length === 1 ? w / 2 : (i / (pts.length - 1)) * (w - 8) + 4;
+          const y = h - 4 - ((v - minV) / span) * (h - 8);
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        });
+        const delta = pts[pts.length - 1] - pts[0];
+        const deltaStr = `${delta >= 0 ? '+' : ''}${delta.toFixed(1)}%`;
+        const trendHtml = `<div class="recent-trend-row"><span class="recent-insight-lbl">Accuracy Trend (${pts.length} games)</span><svg class="recent-spark-svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><polyline fill="none" stroke="#81b64c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${coords.join(' ')}"/></svg><span class="recent-trend-delta ${delta >= 0 ? 'up' : 'down'}">${escapeHtml(deltaStr)}</span></div>`;
+
+        const byOpening = new Map();
+        for (const g of reviewed) {
+          const name = (g.cachedOpening || '').trim();
+          if (!name || name === 'Starting Position') continue;
+          const shortName = name.split(':')[0].trim();
+          const cur = byOpening.get(shortName) || { name: shortName, games: 0, accSum: 0, w: 0, l: 0, d: 0 };
+          const acc = g.orientation === 'black' ? g.cachedAccuracy.b : g.cachedAccuracy.w;
+          cur.games++;
+          cur.accSum += acc;
+          const out = getRecentOutcomeForUser(g);
+          if (out === 'win') cur.w++;
+          else if (out === 'loss') cur.l++;
+          else if (out === 'draw') cur.d++;
+          byOpening.set(shortName, cur);
+        }
+        const opRows = Array.from(byOpening.values())
+          .sort((a, b) => a.accSum / a.games - b.accSum / b.games)
+          .slice(0, 4);
+        const opHtml = opRows.length
+          ? `<div class="recent-openings-list"><span class="recent-insight-lbl">Openings (Lowest Avg. Accuracy First)</span>${opRows
+              .map(
+                (o) =>
+                  `<div class="recent-opening-item"><span class="op-name">${escapeHtml(o.name)}</span><span class="op-meta">${o.w}W/${o.l}L/${o.d}D · <strong>${(o.accSum / o.games).toFixed(1)}%</strong></span></div>`
+              )
+              .join('')}</div>`
+          : '';
+        insightsEl.innerHTML = trendHtml + opHtml;
+        insightsEl.classList.remove('hidden');
+      } else {
+        insightsEl.classList.add('hidden');
+        insightsEl.innerHTML = '';
       }
     }
 
@@ -3333,7 +3526,9 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'sample-btn';
-      const accHtml = g.cachedAccuracy
+      const hasValidAcc =
+        g.cachedAccuracy && Number.isFinite(g.cachedAccuracy.w) && Number.isFinite(g.cachedAccuracy.b);
+      const accHtml = hasValidAcc
         ? `<span class="recent-acc-row"><span class="recent-acc-pill">${g.cachedAccuracy.w.toFixed(1)}% vs ${g.cachedAccuracy.b.toFixed(1)}%</span>${g.cachedOpening ? `<span>${escapeHtml(g.cachedOpening)}</span>` : ''}</span>`
         : g.cachedOpening
           ? `<span class="recent-acc-row"><span>${escapeHtml(g.cachedOpening)}</span></span>`
@@ -3369,7 +3564,11 @@
       delBtn.textContent = '✕';
       delBtn.addEventListener('click', async (ev) => {
         ev.stopPropagation();
-        const updated = allList.filter((item) => item.id !== g.id);
+        const fresh = await storageGet(['recentGames']);
+        const freshList = Array.isArray(fresh.recentGames) ? fresh.recentGames : allList;
+        const updated = g.id
+          ? freshList.filter((item) => item.id !== g.id)
+          : freshList.filter((item) => item.savedAt !== g.savedAt || item.pgn !== g.pgn);
         await storageSet({ recentGames: updated });
         if (g.id) await storageRemoveKeys([`game_${g.id}`]);
         populateRecentGames(document.getElementById('recent-search-input')?.value || '', state.recentFilter);
@@ -3709,6 +3908,7 @@
     const panelMoves = document.getElementById('tab-panel-moves');
 
     const switchTab = (tab) => {
+      stopFollowUp();
       state.activeTab = tab === 'moves' ? 'moves' : 'review';
       const isRev = state.activeTab === 'review';
       tabReviewBtn.classList.toggle('active', isRev);
@@ -3784,7 +3984,9 @@
       els.boardWrapper.addEventListener(
         'wheel',
         (ev) => {
-          if (!state.parsedGame) return;
+          if (!state.parsedGame || state.playEngineActive || document.querySelector('.modal-backdrop:not(.hidden)')) {
+            return;
+          }
           ev.preventDefault();
           const now = Date.now();
           if (now - state.lastWheelTs < 55) return;
@@ -4126,14 +4328,19 @@
       const analyzed = state.reviewReport?.moves?.[state.currentPly - 1];
       if (!analyzed) return;
       stopFollowUp();
+      state.retryRunId++;
       state.retryMode = true;
       state.retryTargetPly = analyzed.ply;
+      state.retryShowBestMove = false;
+      state.retrySolved = false;
       state.variationFen = analyzed.fenBefore;
       state.variationLastMove = null;
       els.retryBanner.classList.remove('hidden');
       els.retryMessage.textContent = `Find a better move for ${analyzed.color === 'w' ? 'White' : 'Black'}!`;
       renderBoard();
     });
+    const btnRetryBestMove = document.getElementById('btn-retry-best-move');
+    if (btnRetryBestMove) btnRetryBestMove.addEventListener('click', showRetryBestMove);
     document.getElementById('btn-exit-retry').addEventListener('click', exitRetryMode);
     document.getElementById('btn-back-to-game').addEventListener('click', exitVariationMode);
     document.getElementById('btn-cancel-analysis').addEventListener('click', cancelCurrentAnalysis);
@@ -4228,12 +4435,41 @@
 
     window.addEventListener('keydown', (e) => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const lower = e.key.toLowerCase();
       if (e.key === 'Escape') {
+        state.dragFromSq = null;
         document.querySelectorAll('.modal-backdrop').forEach((m) => m.classList.add('hidden'));
         closePromotionChooser();
         clearUserDrawings();
+        if (state.playEngineActive) exitPlayEngineMode(false);
+        else if (state.retryMode) exitRetryMode();
+        else if (state.variationFen) {
+          state.variationFen = null;
+          state.variationEval = null;
+          state.variationLastMove = null;
+          els.variationBanner?.classList.add('hidden');
+          updateCurrentMovePanel();
+          renderBoard();
+        }
         return;
+      }
+      if (document.querySelector('.modal-backdrop:not(.hidden)')) return;
+      if (state.playEngineActive && ['ArrowLeft', 'ArrowRight', 'Home', 'End', ' ', 'k', 'r', 's'].includes(lower === ' ' ? ' ' : (e.key.length === 1 ? lower : e.key))) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          undoPlayEngineTurn();
+        }
+        return;
+      }
+      if (['1', '2', '3'].includes(e.key) && state.activeTab === 'moves' && !state.playEngineActive) {
+        const lineBtns = document.querySelectorAll('#engine-lines-list .engine-line-row');
+        const idx = parseInt(e.key, 10) - 1;
+        if (lineBtns[idx]) {
+          e.preventDefault();
+          lineBtns[idx].click();
+          return;
+        }
       }
       if (e.key === 'ArrowLeft') { e.preventDefault(); goToPly(state.currentPly - 1, true); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); goToPly(state.currentPly + 1, true); }
@@ -4252,6 +4488,8 @@
         switchTab(state.activeTab === 'review' ? 'moves' : 'review');
       } else if (lower === 'k') {
         goToNextKeyMove();
+      } else if ((lower === 'b' || lower === 'h') && state.retryMode) {
+        showRetryBestMove();
       } else if (lower === 'r' && !els.btnRetryMove.disabled) {
         els.btnRetryMove.click();
       } else if (lower === 'p' && state.parsedGame && !state.isAnalyzing) {
@@ -4278,6 +4516,20 @@
           if (prevShowBest !== nextShowBest) {
             state.settings.showBestMove = nextShowBest;
             syncEvalDepthMenuActive();
+            renderBoard();
+          }
+          if (nextSettings.workers && nextSettings.workers !== state.settings.workers) {
+            state.settings.workers = nextSettings.workers;
+            if (state.enginePool) state.enginePool.setPoolSize(nextSettings.workers);
+          }
+          const nextNight = nextSettings.nightDarkMode === true;
+          if (Boolean(state.settings.nightDarkMode) !== nextNight) {
+            state.settings.nightDarkMode = nextNight;
+            applySyncedChessComTheme(state.lastSyncedThemeObj || {
+              boardTheme: state.activeTheme,
+              boardImageUrl: state.activeBoardImageUrl,
+              pieceSet: state.activePieceSet
+            });
             renderBoard();
           }
         }

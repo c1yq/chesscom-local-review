@@ -97,7 +97,7 @@
       }
     }
 
-    if (lowBookPly > 0 && highMissPly > lowBookPly + 1) {
+    if (highMissPly > lowBookPly + 1) {
       const between = [];
       for (let p = lowBookPly + 1; p < Math.min(highMissPly, maxPly + 1); p++) {
         between.push(p);
@@ -324,6 +324,10 @@
     const playerCp = (ev) => {
       if (!ev) return 0;
       if (ev.mate !== null && ev.mate !== undefined) {
+        if (ev.mate === 0) {
+          if (deliveredMate) return 3000;
+          return color === 'w' ? (ev.cp >= 0 ? 3000 : -3000) : (ev.cp <= 0 ? 3000 : -3000);
+        }
         const m = color === 'w' ? ev.mate : -ev.mate;
         return m > 0 ? 3000 : m < 0 ? -3000 : 0;
       }
@@ -841,6 +845,9 @@
               })
           : null;
 
+        if (options.isCancelled && options.isCancelled()) {
+          return null;
+        }
         const taskResults = await enginePool.analyzeTasks(verifyTasks, pass2Progress);
         for (const { move } of topMoves) {
           verifiedByPly.set(move.ply, {
@@ -1193,6 +1200,7 @@
           playedSan: m.san,
           classKey: m.classification.key,
           classLabel: m.classification.label,
+          createdAt: Date.now(),
           savedAt: new Date().toISOString()
         }
       });

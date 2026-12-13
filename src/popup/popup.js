@@ -18,8 +18,12 @@
   const workersSelect = document.getElementById('popup-workers');
   const toggleSpectatorEval = document.getElementById('toggle-spectator-eval');
   const toggleEvalBestMove = document.getElementById('toggle-eval-best-move');
+  const toggleAutoWatch = document.getElementById('toggle-auto-watch');
+  const toggleNightMode = document.getElementById('toggle-night-mode');
   const togglePlayerStats = document.getElementById('toggle-player-stats');
   const toggleFreePuzzles = document.getElementById('toggle-free-puzzles');
+  const toggleFreeAnalysis = document.getElementById('toggle-free-analysis');
+  const toggleExplainBest = document.getElementById('toggle-explain-best');
   const statsIntervalSelect = document.getElementById('popup-stats-interval');
   const btnOpenPuzzles = document.getElementById('btn-open-puzzles');
   const permissionCard = document.getElementById('permission-card');
@@ -51,8 +55,8 @@
 
   function populateThreadOptions(selectedVal) {
     const hw = Math.max(1, Math.min(32, Math.floor(navigator.hardwareConcurrency || 4)));
-    const rec = hw <= 2 ? hw : Math.max(2, Math.min(8, Math.ceil(hw * 0.75)));
-    const presets = new Set([1, 2, 3, 4, 6, 8, 12, 16, rec, hw]);
+    const rec = hw <= 2 ? hw : Math.max(2, Math.min(24, hw - 1));
+    const presets = new Set([1, 2, 3, 4, 6, 8, 12, 16, 24, 32, rec, hw]);
     const valid = Array.from(presets)
       .filter((n) => n >= 1 && n <= Math.max(16, hw))
       .sort((a, b) => a - b);
@@ -66,7 +70,7 @@
     for (const n of valid) {
       const opt = document.createElement('option');
       opt.value = String(n);
-      opt.textContent = `${n} Thread${n > 1 ? 's' : ''}${n === hw && hw > 4 ? ' (Max)' : ''}`;
+      opt.textContent = `${n} Thread${n > 1 ? 's' : ''}${n === hw && hw > 2 ? ' (100% CPU)' : ''}`;
       workersSelect.appendChild(opt);
     }
 
@@ -135,9 +139,9 @@
       : (rawS.depthUnit === 'moves' && validEvalMoves.has(parsedEb) ? parsedEb : 18);
     const s = { ...rawS, depth: migratedDepth, evalBarDepth: migratedEb, depthUnit: 'moves' };
 
-    depthSelect.value = Array.from(depthSelect.options).some((o) => o.value === String(s.depth))
-      ? String(s.depth)
-      : '8';
+    let depthTouched = false;
+    const hasDepthOpt = Array.from(depthSelect.options).some((o) => o.value === String(s.depth));
+    depthSelect.value = hasDepthOpt ? String(s.depth) : '8';
     const ebDepth = s.evalBarDepth === 'infinite' ? 'infinite' : String(s.evalBarDepth || 18);
     if (evalDepthSelect) {
       evalDepthSelect.value = Array.from(evalDepthSelect.options).some((o) => o.value === ebDepth) ? ebDepth : '18';
@@ -147,7 +151,13 @@
     // Feature toggles default to ON unless explicitly set false
     toggleSpectatorEval.checked = s.spectatorEvalBar !== false;
     if (toggleEvalBestMove) {
-      toggleEvalBestMove.checked = s.spectatorShowBestMove !== false && s.showBestMove !== false;
+      toggleEvalBestMove.checked = s.spectatorShowBestMove !== false;
+    }
+    if (toggleAutoWatch) {
+      toggleAutoWatch.checked = s.autoWatchGames === true;
+    }
+    if (toggleNightMode) {
+      toggleNightMode.checked = s.nightDarkMode === true;
     }
     const playerStatsOn = ps.enabled !== false && s.playerStatsEnabled !== false;
     if (togglePlayerStats) {
@@ -161,54 +171,98 @@
       statsIntervalSelect.disabled = !playerStatsOn;
     }
     toggleFreePuzzles.checked = s.puzzlesEnabled !== false;
+    if (toggleFreeAnalysis) toggleFreeAnalysis.checked = s.analysisEnabled !== false;
+    if (toggleExplainBest) toggleExplainBest.checked = s.spectatorExplainMove !== false;
     syncPuzzlesButtonVisibility();
 
-    const persistQuick = async () => {
+    let persistChain = Promise.resolve();
+    const persistQuick = () => {
       syncPuzzlesButtonVisibility();
-      const latest = await chrome.storage.local.get(['reviewSettings', 'playerStatsSettings']);
-      const cur = latest.reviewSettings || {};
-      const curPs = latest.playerStatsSettings || {};
-      const wVal = workersSelect.value === 'auto' ? 'auto' : (parseInt(workersSelect.value, 10) || 'auto');
-      const rawEb = evalDepthSelect ? evalDepthSelect.value : '18';
-      const nextEbDepth = rawEb === 'infinite' ? 'infinite' : (parseInt(rawEb, 10) || 18);
-      const bestMoveEnabled = toggleEvalBestMove ? Boolean(toggleEvalBestMove.checked) : true;
-      const statsEnabled = togglePlayerStats ? Boolean(togglePlayerStats.checked) : true;
-      if (statsIntervalSelect) {
-        statsIntervalSelect.disabled = !statsEnabled;
-      }
-      await chrome.storage.local.set({
-        reviewSettings: {
-          ...cur,
-          depth: parseInt(depthSelect.value, 10) || 8,
-          evalBarDepth: nextEbDepth,
-          depthUnit: 'moves',
-          workers: wVal,
-          spectatorEvalBar: Boolean(toggleSpectatorEval.checked),
-          spectatorShowBestMove: bestMoveEnabled,
-          showBestMove: bestMoveEnabled,
-          playerStatsEnabled: statsEnabled,
-          puzzlesEnabled: Boolean(toggleFreePuzzles.checked),
-          openMode: 'tab'
-        },
-        playerStatsSettings: {
-          ...curPs,
-          enabled: statsEnabled,
-          timeInterval: statsIntervalSelect ? statsIntervalSelect.value : (curPs.timeInterval || 'last 12 hours')
+      const job = async () => {
+        const latest = await chrome.storage.local.get(['reviewSettings', 'playerStatsSettings']);
+        const cur = latest.reviewSettings || {};
+        const curPs = latest.playerStatsSettings || {};
+        const wVal = workersSelect.value === 'auto' ? 'auto' : (parseInt(workersSelect.value, 10) || 'auto');
+        const rawEb = evalDepthSelect ? evalDepthSelect.value : '18';
+        const nextEbDepth = rawEb === 'infinite' ? 'infinite' : (parseInt(rawEb, 10) || 18);
+        const bestMoveEnabled = toggleEvalBestMove ? Boolean(toggleEvalBestMove.checked) : true;
+        const nightDarkMode = toggleNightMode ? Boolean(toggleNightMode.checked) : false;
+        const statsEnabled = togglePlayerStats ? Boolean(togglePlayerStats.checked) : true;
+        if (statsIntervalSelect) {
+          statsIntervalSelect.disabled = !statsEnabled;
         }
-      });
+        const nextDepth = depthTouched || hasDepthOpt
+          ? (parseInt(depthSelect.value, 10) || 8)
+          : (parseInt(cur.depth, 10) || 8);
+        await chrome.storage.local.set({
+          reviewSettings: {
+            ...cur,
+            depth: nextDepth,
+            evalBarDepth: nextEbDepth,
+            depthUnit: 'moves',
+            workers: wVal,
+            spectatorEvalBar: Boolean(toggleSpectatorEval.checked),
+            spectatorShowBestMove: bestMoveEnabled,
+            showBestMove: cur.showBestMove !== false,
+            autoWatchGames: toggleAutoWatch ? Boolean(toggleAutoWatch.checked) : false,
+            nightDarkMode,
+            playerStatsEnabled: statsEnabled,
+            puzzlesEnabled: Boolean(toggleFreePuzzles.checked),
+            analysisEnabled: toggleFreeAnalysis ? Boolean(toggleFreeAnalysis.checked) : true,
+            spectatorExplainMove: toggleExplainBest ? Boolean(toggleExplainBest.checked) : true,
+            openMode: 'tab'
+          },
+          playerStatsSettings: {
+            ...curPs,
+            enabled: statsEnabled,
+            timeInterval: statsIntervalSelect ? statsIntervalSelect.value : (curPs.timeInterval || 'last 12 hours')
+          }
+        });
+      };
+      persistChain = persistChain.then(job, job);
+      return persistChain;
     };
 
-    depthSelect.addEventListener('change', persistQuick);
+    depthSelect.addEventListener('change', () => {
+      depthTouched = true;
+      persistQuick();
+    });
     if (evalDepthSelect) evalDepthSelect.addEventListener('change', persistQuick);
     workersSelect.addEventListener('change', persistQuick);
     toggleSpectatorEval.addEventListener('change', persistQuick);
     if (toggleEvalBestMove) toggleEvalBestMove.addEventListener('change', persistQuick);
+    if (toggleAutoWatch) toggleAutoWatch.addEventListener('change', persistQuick);
+    if (toggleNightMode) toggleNightMode.addEventListener('change', persistQuick);
     if (togglePlayerStats) togglePlayerStats.addEventListener('change', persistQuick);
     if (statsIntervalSelect) statsIntervalSelect.addEventListener('change', persistQuick);
     toggleFreePuzzles.addEventListener('change', persistQuick);
+    if (toggleExplainBest) toggleExplainBest.addEventListener('change', persistQuick);
+    if (toggleFreeAnalysis) {
+      toggleFreeAnalysis.addEventListener('change', async () => {
+        await persistQuick();
+        primaryActions.classList.add('hidden');
+        studioActions.classList.add('hidden');
+        if (toggleFreeAnalysis.checked) await inspectCurrentChessComTab();
+      });
+    }
   }
 
   async function inspectCurrentChessComTab() {
+    await inspectCurrentChessComTabInner();
+    syncAnalysisUi();
+  }
+
+  function syncAnalysisUi() {
+    if (toggleFreeAnalysis && !toggleFreeAnalysis.checked) {
+      primaryActions.classList.add('hidden');
+      studioActions.classList.add('hidden');
+      if (statusCard && statusSubtitle && !statusCard.classList.contains('locked')) {
+        statusSubtitle.textContent = 'Free Game Analysis is off.';
+      }
+    }
+  }
+
+  async function inspectCurrentChessComTabInner() {
     const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
     currentWindowTab = activeTab || null;
 
@@ -290,17 +344,35 @@
     studioActions.classList.remove('hidden');
   }
 
+  let actionBusy = false;
   document.getElementById('btn-open-tab').addEventListener('click', async () => {
-    if (!detectedPayload) return;
-    await saveGameAndOpenInNewTab(detectedPayload);
+    if (actionBusy || !detectedPayload) return;
+    actionBusy = true;
+    try {
+      await saveGameAndOpenInNewTab(detectedPayload);
+    } finally {
+      actionBusy = false;
+    }
   });
 
   document.getElementById('btn-open-studio').addEventListener('click', async () => {
-    await openExtensionPageInNewTab('src/review/review.html');
+    if (actionBusy) return;
+    actionBusy = true;
+    try {
+      await openExtensionPageInNewTab('src/review/review.html');
+    } finally {
+      actionBusy = false;
+    }
   });
 
   btnOpenPuzzles.addEventListener('click', async () => {
-    await openExtensionPageInNewTab('src/puzzles/puzzles.html');
+    if (actionBusy) return;
+    actionBusy = true;
+    try {
+      await openExtensionPageInNewTab('src/puzzles/puzzles.html');
+    } finally {
+      actionBusy = false;
+    }
   });
 
   if (btnGrantPermissions) {

@@ -49,7 +49,7 @@
     if (!initPromise) {
       initPromise = (async () => {
         try {
-          const w = new StockfishUciWorker(STOCKFISH_PATH);
+          const w = new StockfishUciWorker(STOCKFISH_PATH, { hashMb: 64 });
           await w.init();
           worker = w;
         } catch {
@@ -123,6 +123,7 @@
         targetDepth: unlimited ? 'infinite' : targetMoves,
         bestMoveUci: cached.bestMoveUci || null,
         bestMoveSan: cached.bestMoveSan,
+        pvUci: cached.pvLines?.[0]?.pvUci?.slice(0, 10) || null,
         done: satisfiesTarget
       });
       if (satisfiesTarget) return;
@@ -173,12 +174,13 @@
           targetDepth: unlimited ? 'infinite' : targetMoves,
           bestMoveUci: partial.bestMoveUci || null,
           bestMoveSan: partial.bestMoveSan,
+          pvUci: partial.pvLines?.[0]?.pvUci?.slice(0, 10) || null,
           done: false
         });
       }
     });
 
-    if (!res || seq !== activeSeq) return;
+    if (!res || res.aborted || seq !== activeSeq) return;
     if ((res.plyDepth || 0) >= 12) {
       const prev = cacheGet(fen);
       if (!prev || (res.plyDepth || 0) >= (prev.plyDepth || 0)) {
@@ -197,6 +199,7 @@
       targetDepth: unlimited ? 'infinite' : targetMoves,
       bestMoveUci: res.bestMoveUci || null,
       bestMoveSan: res.bestMoveSan,
+      pvUci: res.pvLines?.[0]?.pvUci?.slice(0, 10) || null,
       done: true
     });
   }

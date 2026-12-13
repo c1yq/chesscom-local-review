@@ -146,8 +146,12 @@
   }
 
   class StockfishUciWorker {
-    constructor(scriptPath) {
+    constructor(scriptPath, workerOpts = {}) {
       this.scriptPath = scriptPath;
+      this.hashMb = Math.max(16, Math.min(128, parseInt(workerOpts.hashMb, 10) || 32));
+      this.supportsWdl = true;
+      this.supportsSkill = true;
+      this.supportsSearchMoves = true;
       this.worker = null;
       this.ready = false;
       this.busy = false;
@@ -159,35 +163,59 @@
       this._idleResolvers = [];
       this._waitReadyResolvers = [];
       this._analyzeSeq = 0;
+      this._initPromise = null;
     }
 
     async init() {
       if (this.ready) return;
-      return new Promise((resolve, reject) => {
+      if (this._initPromise) return this._initPromise;
+      this._initPromise = new Promise((resolve, reject) => {
         try {
           this.worker = new Worker(this.scriptPath);
         } catch (err) {
+          this._initPromise = null;
           reject(err);
           return;
         }
 
         const timeout = setTimeout(() => {
-          reject(new Error('Stockfish WASM worker initialization timed out.'));
-        }, 10000);
+          this._initPromise = null;
+          reject(new Error(`${this.engineName} worker initialization timed out.`));
+        }, 12000);
+
+        let detectedWdlOption = false;
+        let detectedSkillOption = false;
 
         this.worker.onerror = (err) => {
           clearTimeout(timeout);
-          reject(err instanceof Error ? err : new Error(err?.message || 'Worker error'));
+          this._initPromise = null;
+          if (!this.ready) {
+            reject(err instanceof Error ? err : new Error(err?.message || 'Worker error'));
+          } else if (this.currentJob) {
+            const j = this.currentJob;
+            clearTimeout(j.timer);
+            this.currentJob = null;
+            this.busy = false;
+            j.resolve({ ...this._buildResult(j), aborted: true });
+          }
         };
 
         this.worker.onmessage = (e) => {
-          const line = typeof e.data === 'string' ? e.data : '';
+          const line = typeof e.data === 'string' ? e.data.trim() : '';
+          if (!line) return;
           if (!this.ready) {
             if (line.startsWith('id name ')) {
               this.engineName = line.slice(8).trim();
+            } else if (line.startsWith('option name ')) {
+              if (/\bUCI_ShowWDL\b/i.test(line)) detectedWdlOption = true;
+              if (/\bSkill Level\b/i.test(line)) detectedSkillOption = true;
             } else if (line === 'uciok') {
-              this.worker.postMessage('setoption name Hash value 32');
-              this.worker.postMessage('setoption name UCI_ShowWDL value true');
+              this.supportsWdl = this.supportsWdl && detectedWdlOption;
+              this.supportsSkill = this.supportsSkill && detectedSkillOption;
+              this.worker.postMessage(`setoption name Hash value ${this.hashMb}`);
+              if (this.supportsWdl) {
+                this.worker.postMessage('setoption name UCI_ShowWDL value true');
+              }
               this.worker.postMessage('isready');
             } else if (line === 'readyok') {
               clearTimeout(timeout);
@@ -206,6 +234,7 @@
 
         this.worker.postMessage('uci');
       });
+      return this._initPromise;
     }
 
     _waitForIdle(timeoutMs = 1500) {
@@ -257,7 +286,7 @@
           parsed.rawWdl
         );
         job.maxDepth = Math.max(job.maxDepth, parsed.depth);
-        const sanLine = job.game.uciLineToSan(parsed.pvUci.slice(0, 12));
+        // Defer expensive uciLineToSan conversion until _buildResult() to keep main thread free
         job.pvMap.set(parsed.multipv, {
           multipv: parsed.multipv,
           depth: parsed.depth,
@@ -265,9 +294,9 @@
           mate,
           wdl,
           pvUci: parsed.pvUci,
-          pvSan: sanLine,
+          pvSan: null,
           bestMoveUci: parsed.pvUci[0] || null,
-          bestMoveSan: sanLine[0] || parsed.pvUci[0] || null
+          bestMoveSan: null
         });
 
         if (job.onProgress && parsed.depth >= 1) {
@@ -288,7 +317,15 @@
 
     _buildResult(job) {
       const pvLines = Array.from(job.pvMap.values())
-        .sort((a, b) => a.multipv - b.multipv);
+        .sort((a, b) => a.multipv - b.multipv)
+        .map((entry) => {
+          if (!entry.pvSan) {
+            const sanLine = job.game.uciLineToSan(entry.pvUci.slice(0, 12));
+            entry.pvSan = sanLine;
+            entry.bestMoveSan = sanLine[0] || entry.bestMoveUci || null;
+          }
+          return entry;
+        });
       const top = pvLines[0] || null;
       const plyDepth = job.maxDepth || job.targetDepth;
       const moveDepth = pliesToMoves(plyDepth);
@@ -391,7 +428,7 @@
         const desiredSkill = Number.isFinite(Number(options.skillLevel))
           ? Math.max(0, Math.min(20, Math.round(Number(options.skillLevel))))
           : 20;
-        if (this.configuredSkillLevel !== desiredSkill) {
+        if (this.supportsSkill && this.configuredSkillLevel !== desiredSkill) {
           this.configuredSkillLevel = desiredSkill;
           this.worker.postMessage(`setoption name Skill Level value ${desiredSkill}`);
         }
@@ -400,7 +437,7 @@
           this.worker.postMessage(`setoption name MultiPV value ${multiPv}`);
         }
         this.worker.postMessage(`position fen ${fen}`);
-        const goCmd = searchMoves
+        const goCmd = searchMoves && this.supportsSearchMoves
           ? `go depth ${targetPlies} searchmoves ${searchMoves.join(' ')}`
           : `go depth ${targetPlies}`;
         this._outstandingGoCount++;
@@ -427,15 +464,16 @@
         this.currentJob = null;
         this.busy = false;
         this.worker.postMessage('stop');
-        prevJob.resolve(this._buildResult(prevJob));
+        prevJob.resolve({ ...this._buildResult(prevJob), aborted: true });
       }
     }
 
     terminate() {
       this._analyzeSeq++;
+      this._initPromise = null;
       if (this.currentJob) {
         clearTimeout(this.currentJob.timer);
-        this.currentJob.resolve(this._buildResult(this.currentJob));
+        this.currentJob.resolve({ ...this._buildResult(this.currentJob), aborted: true });
         this.currentJob = null;
       }
       for (const fn of this._waitReadyResolvers.splice(0)) fn();
@@ -461,7 +499,7 @@
   function getRecommendedWorkerCount() {
     const hw = getHardwareThreads();
     if (hw <= 2) return hw;
-    return Math.max(2, Math.min(8, Math.ceil(hw * 0.75)));
+    return Math.max(2, Math.min(24, hw - 1));
   }
 
   class EnginePool {
@@ -476,10 +514,19 @@
       this.poolSize = Math.min(Math.max(requested, 1), this.maxAllowedWorkers);
       this.workers = [];
       this.liveWorker = null;
+      this.liveWorkerInitPromise = null;
+      this._initPromise = null;
       this.liveRequestId = 0;
       this.useFallback = false;
       this.engineLabel = 'Stockfish 19 Lite';
       this.cache = new Map();
+    }
+
+    _getWorkerOpts(isLive = false) {
+      const hashMb = isLive
+        ? 64
+        : Math.max(16, Math.min(48, Math.floor(256 / Math.max(1, this.poolSize))));
+      return { hashMb };
     }
 
     _refreshEngineLabel() {
@@ -515,6 +562,10 @@
         this._refreshEngineLabel();
         return;
       }
+      if (this._initPromise) {
+        await this._initPromise;
+        return;
+      }
 
       if (typeof Worker === 'undefined') {
         this.useFallback = true;
@@ -522,14 +573,19 @@
         return;
       }
 
-      try {
-        const primary = new StockfishUciWorker(this.stockfishPath);
-        await primary.init();
-        this.workers.push(primary);
-      } catch (_err) {
-        this.useFallback = true;
-      }
-      this._refreshEngineLabel();
+      this._initPromise = (async () => {
+        try {
+          const primary = new StockfishUciWorker(this.stockfishPath, this._getWorkerOpts(false));
+          await primary.init();
+          this.workers.push(primary);
+        } catch (_err) {
+          this.useFallback = true;
+        } finally {
+          this._initPromise = null;
+          this._refreshEngineLabel();
+        }
+      })();
+      await this._initPromise;
     }
 
     async _ensurePool(desiredCount) {
@@ -539,9 +595,10 @@
       const needed = target - this.workers.length;
       if (needed <= 0) return;
 
+      const workerOpts = this._getWorkerOpts(false);
       const bootPromises = [];
       for (let i = 0; i < needed; i++) {
-        const w = new StockfishUciWorker(this.stockfishPath);
+        const w = new StockfishUciWorker(this.stockfishPath, workerOpts);
         bootPromises.push(
           w.init()
             .then(() => w)
@@ -555,6 +612,20 @@
       for (const w of booted) {
         if (w) this.workers.push(w);
       }
+    }
+
+    async _ensureLiveWorker() {
+      if (this.liveWorker && this.liveWorker.ready) return this.liveWorker;
+      if (this.liveWorkerInitPromise) return this.liveWorkerInitPromise;
+      this.liveWorkerInitPromise = (async () => {
+        const w = new StockfishUciWorker(this.stockfishPath, this._getWorkerOpts(true));
+        await w.init();
+        this.liveWorker = w;
+        return w;
+      })().finally(() => {
+        this.liveWorkerInitPromise = null;
+      });
+      return this.liveWorkerInitPromise;
     }
 
     async analyzeSingle(fen, options = {}) {
@@ -592,18 +663,16 @@
         return res;
       }
 
-      if (!this.liveWorker) {
-        this.liveWorker = new StockfishUciWorker(this.stockfishPath);
-        await this.liveWorker.init();
-      }
-      const res = await this.liveWorker.analyze(fen, options);
-      if (res && !skipCache) this.cache.set(cacheKey, res);
+      const lw = await this._ensureLiveWorker();
+      const res = await lw.analyze(fen, options);
+      if (res && !res.aborted && !skipCache) this.cache.set(cacheKey, res);
       return res;
     }
 
     /**
      * Evaluates an array of `{ key, fen, depth, multiPv, searchMoves, maxTimeMs }` tasks
-     * in parallel across CPU Stockfish WASM workers.
+     * in parallel across CPU workers using contiguous reverse-ply chunks + work-stealing
+     * for maximum transposition-table reuse and full multi-core CPU saturation.
      */
     async analyzeTasks(tasks, onProgress = null) {
       const results = new Map();
@@ -629,22 +698,49 @@
       }
 
       const startedAt = Date.now();
+
       if (pending.length > 0 && !this.useFallback) {
         await this._ensurePool(Math.min(this.poolSize, pending.length));
         const activePool = this.workers.slice(0, Math.min(this.poolSize, pending.length));
-        let nextIdx = 0;
+        const numWorkers = activePool.length;
+
+        // Partition into contiguous slices in reverse order so each worker's Hash TT stays warm
+        const queues = Array.from({ length: numWorkers }, () => []);
+        const chunkSize = Math.ceil(pending.length / numWorkers);
+        for (let w = 0; w < numWorkers; w++) {
+          const slice = pending.slice(w * chunkSize, (w + 1) * chunkSize);
+          slice.reverse();
+          queues[w] = slice;
+        }
+
+        const takeNext = (workerIdx) => {
+          if (queues[workerIdx].length > 0) return queues[workerIdx].shift();
+          // Work-stealing: take from whichever peer still has the largest remaining queue
+          let bestPeer = -1;
+          let bestLen = 0;
+          for (let j = 0; j < numWorkers; j++) {
+            if (queues[j].length > bestLen) {
+              bestLen = queues[j].length;
+              bestPeer = j;
+            }
+          }
+          return bestPeer >= 0 ? queues[bestPeer].pop() : null;
+        };
+
         await Promise.all(
-          activePool.map(async (worker) => {
-            while (nextIdx < pending.length) {
-              const item = pending[nextIdx++];
+          activePool.map(async (worker, workerIdx) => {
+            let item;
+            while ((item = takeNext(workerIdx))) {
               const res = await worker.analyze(item.fen, {
                 depth: item.depth,
                 multiPv: item.multiPv || 1,
                 searchMoves: item.searchMoves || null,
-                maxTimeMs: item.maxTimeMs || 3000
+                maxTimeMs: item.maxTimeMs || 4500
               });
-              this.cache.set(item.cacheKey, res);
-              results.set(item.key, res);
+              if (res && !res.aborted) {
+                this.cache.set(item.cacheKey, res);
+                results.set(item.key, res);
+              }
               if (onProgress) {
                 onProgress(results.size, tasks.length, {
                   activeWorkers: activePool.length,
@@ -674,7 +770,7 @@
     }
 
     /**
-     * Analyzes an array of unique FENs concurrently across Stockfish CPU workers.
+     * Analyzes an array of unique FENs concurrently across CPU workers.
      * Uses optional Stage 0 `fenHints` to analyze opening book and tablebase FENs quickly.
      */
     async analyzeBatch(fens, options = {}, onProgress = null) {
@@ -702,7 +798,7 @@
           fen,
           depth: baseDepth,
           multiPv: options.forceFullMultiPv ? multiPv : Math.min(2, multiPv),
-          maxTimeMs: Math.min(maxTimeMs, 2500)
+          maxTimeMs
         };
       });
 
@@ -761,13 +857,10 @@
         return res;
       }
 
-      if (!this.liveWorker) {
-        this.liveWorker = new StockfishUciWorker(this.stockfishPath);
-        await this.liveWorker.init();
-        if (reqId !== this.liveRequestId) return null;
-      }
+      const lw = await this._ensureLiveWorker();
+      if (reqId !== this.liveRequestId) return null;
 
-      const res = await this.liveWorker.analyze(fen, {
+      const res = await lw.analyze(fen, {
         depth: unlimited ? 'infinite' : depth,
         depthUnit,
         unlimited,
@@ -798,6 +891,8 @@
 
     terminateAll() {
       this.liveRequestId++;
+      this._initPromise = null;
+      this.liveWorkerInitPromise = null;
       for (const w of this.workers) w.terminate();
       this.workers = [];
       if (this.liveWorker) {

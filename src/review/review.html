@@ -268,7 +268,10 @@
           <!-- Retry Banner -->
           <div id="retry-banner" class="banner-alert hidden">
             <span id="retry-message">Find a better move!</span>
-            <button id="btn-exit-retry" class="banner-link">Skip</button>
+            <div class="drill-banner-actions">
+              <button id="btn-retry-best-move" type="button" class="banner-link" title="View Best Move (B)">🎯 Best Move</button>
+              <button id="btn-exit-retry" type="button" class="banner-link">Skip</button>
+            </div>
           </div>
 
           <!-- Practice Mistakes Drill Banner -->
@@ -633,6 +636,7 @@
               <button type="button" class="recent-filter-pill" data-recent-filter="losses">Losses</button>
               <button type="button" class="recent-filter-pill" data-recent-filter="draws">Draws</button>
             </div>
+            <div id="recent-insights-panel" class="recent-insights-panel hidden"></div>
             <div id="recent-games-list" class="sample-list recent-games-scroll"></div>
             <div id="recent-empty-state" class="recent-empty-state hidden">No saved games match yet. Finish a game on Chess.com or paste a PGN in Import!</div>
           </div>
@@ -770,7 +774,12 @@
 
         <!-- Tab 2: Interface -->
         <div id="settings-panel-interface" class="settings-tab-panel hidden">
-          <div class="settings-section-title">AUDIO &amp; LAUNCH</div>
+          <div class="settings-section-title">APPEARANCE, AUDIO &amp; LAUNCH</div>
+
+          <div class="settings-form-row">
+            <label class="settings-row-label" for="setting-night-mode">Dark Board &amp; Pieces (Night)</label>
+            <input id="setting-night-mode" type="checkbox" class="settings-checkbox" />
+          </div>
 
           <div class="settings-form-row">
             <label class="settings-row-label" for="setting-play-sounds">Play Move Sounds</label>

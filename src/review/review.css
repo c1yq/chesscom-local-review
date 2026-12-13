@@ -3006,3 +3006,66 @@ html, body {
     min-height: 560px;
   }
 }
+
+/* Recent Library Accuracy Trend & Openings Breakdown */
+.recent-insights-panel {
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.recent-trend-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.recent-insight-lbl {
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #9e9c99;
+}
+.recent-spark-svg {
+  flex-shrink: 0;
+}
+.recent-trend-delta {
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.recent-trend-delta.up { color: #81b64c; }
+.recent-trend-delta.down { color: #fa412d; }
+.recent-openings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.recent-opening-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: #e6e4e0;
+}
+.recent-opening-item .op-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-opening-item .op-meta {
+  flex-shrink: 0;
+  color: #a9a7a4;
+  font-variant-numeric: tabular-nums;
+}
+.recent-opening-item .op-meta strong {
+  color: #f3f2f0;
+}

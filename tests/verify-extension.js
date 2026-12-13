@@ -32,7 +32,11 @@ const {
   formatTenthsToClkTag,
   buildPgnString,
   buildSpectatorArrowPath,
-  buildSpectatorBestMoveOverlaySvgMarkup
+  buildSpectatorBestMoveOverlaySvgMarkup,
+  getExactBoardGridRect,
+  buildChessComNightModeCss,
+  findNextGameIdInPresence,
+  findLiveGameIdInGamelist
 } = require(path.join(ROOT, 'src/content/content.js'));
 const ChessCore = require(path.join(ROOT, 'src/review/js/chess.js'));
 const ChessAssets = require(path.join(ROOT, 'src/review/js/pieces.js'));
@@ -724,7 +728,7 @@ async function runAll() {
 
   await test('v1.7.0 QoL & features: isCheck sound, TCN clocks, storage pruning, ECO book continuations, Left Book & My Mistakes extractor', async () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.strictEqual(manifest.version, '2.4.1');
+    assert.strictEqual(manifest.version, '2.5.0');
     assert.ok(manifest.host_permissions.includes('https://explorer.lichess.ovh/*'));
     assert.ok(manifest.content_security_policy.extension_pages.includes('https://explorer.lichess.ovh'));
 
@@ -802,7 +806,7 @@ async function runAll() {
 
   await test('v1.8.0 Pure CPU Stockfish 19 Lite engine, 7-Piece Syzygy Tablebase, SEE move accuracy & Unlimited Eval Bar depth', async () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.strictEqual(manifest.version, '2.4.1');
+    assert.strictEqual(manifest.version, '2.5.0');
     assert.ok(manifest.host_permissions.includes('https://tablebase.lichess.ovh/*'));
     assert.ok(manifest.content_security_policy.extension_pages.includes('https://tablebase.lichess.ovh'));
     assert.strictEqual(fs.existsSync(path.join(ROOT, 'src/review/js/gpu-engine.js')), false, 'gpu-engine.js must be removed');
@@ -984,11 +988,11 @@ async function runAll() {
   });
 
   await test('v1.9.0 CPU Worker scaling, Spectator Best-Move highlight, Masters Book & Chess.com 91.2/92.4 accuracy parity', async () => {
-    // 1. Parallel CPU worker scaling (up to 8 cores)
+    // 1. Parallel CPU worker scaling (up to 24 cores / hw - 1)
     const recWorkers = EnginePoolModule.getRecommendedWorkerCount();
-    assert.ok(recWorkers >= 2 && recWorkers <= 8, `Expected auto CPU workers in [2..8], got ${recWorkers}`);
+    assert.ok(recWorkers >= 2 && recWorkers <= 24, `Expected auto CPU workers in [2..24], got ${recWorkers}`);
     const autoPool = new EnginePoolModule.EnginePool({ workers: 'auto' });
-    assert.ok(autoPool.poolSize >= 2 && autoPool.poolSize <= 8, `Expected auto poolSize in [2..8], got ${autoPool.poolSize}`);
+    assert.ok(autoPool.poolSize >= 2 && autoPool.poolSize <= 24, `Expected auto poolSize in [2..24], got ${autoPool.poolSize}`);
     assert.strictEqual(autoPool.engineLabel, 'Stockfish 19 Lite');
 
     // 2. Spectator Best-Move square highlight & Chess.com arrow overlay (both normal & flipped)
@@ -1113,9 +1117,9 @@ async function runAll() {
   });
 
   await test('v2.0.0 Crisp 2x piece sprites, vector dark-mode figurines, Coach SVG, Bezier curve & CSS styling', async () => {
-    // 1. Auto CPU worker cap <= 8 parallel workers
+    // 1. Auto CPU worker scaling (up to 24 parallel workers)
     const cpuWorkers = EnginePoolModule.getRecommendedWorkerCount();
-    assert.ok(cpuWorkers >= 2 && cpuWorkers <= 8, `Expected Auto CPU workers in [2..8], got ${cpuWorkers}`);
+    assert.ok(cpuWorkers >= 2 && cpuWorkers <= 24, `Expected Auto CPU workers in [2..24], got ${cpuWorkers}`);
 
     // 2. 2x HiDPI 300px piece srcset, vector dark-mode figurines, Coach mood SVG & monotone Bezier eval curve
     const defaultUrls = ChessAssets.buildPieceUrlMapForSet('neo');
@@ -1685,6 +1689,124 @@ try {
         assert.ok(entryLines.every((n) => !n.includes('\\')), `${path.basename(arcPath)} must not contain backslashes`);
       }
     }
+  });
+
+  await test('Auto-watch live-game extractors parse Chess.com presence and gamelist payloads safely', () => {
+    const presSame = {
+      users: [{
+        id: '0cc8840c-4853-11e4-8020-000000000000',
+        activity: 'playing',
+        activityContext: { games: [{ id: 'uuid-1', numericId: 188644396780 }] }
+      }]
+    };
+    assert.strictEqual(findNextGameIdInPresence(presSame, '188644396780'), null);
+
+    const presNext = {
+      users: [{
+        id: '0cc8840c-4853-11e4-8020-000000000000',
+        activity: 'playing',
+        activityContext: {
+          games: [
+            { id: 'uuid-1', numericId: 188644396780 },
+            { id: 'uuid-2', numericId: 188644500123 }
+          ]
+        }
+      }]
+    };
+    assert.strictEqual(findNextGameIdInPresence(presNext, '188644396780'), '188644500123');
+    assert.strictEqual(findNextGameIdInPresence({ users: [{ activity: 'idle', activityContext: {} }] }, '188644396780'), null);
+    assert.strictEqual(findNextGameIdInPresence(null, '188644396780'), null);
+
+    const gamelist = [
+      { legacyId: 188644396780, players: [{ username: 'Hikaru' }, { username: 'Opponent1' }] },
+      { legacyId: 188644555999, players: [{ username: 'DanielNaroditsky' }, { username: 'hikaru' }] }
+    ];
+    assert.strictEqual(findLiveGameIdInGamelist(gamelist, 'HIKARU', '188644396780'), '188644555999');
+    assert.strictEqual(findLiveGameIdInGamelist(gamelist, 'NobodyHere', '188644396780'), null);
+    assert.strictEqual(findLiveGameIdInGamelist([], 'Hikaru', '188644396780'), null);
+  });
+
+  await test('View Puzzle Best Move helper and DOM bindings in Puzzles Studio and Game Review Retry are valid', () => {
+    const puzzle = {
+      id: 'best_move_test',
+      fen: '7k/5K2/6Q1/8/8/8/8/8 w - - 0 1',
+      moves: ['g6g7']
+    };
+    const best = PuzzlesModule.getPuzzleBestMoveForStep(puzzle, 0, puzzle.fen);
+    assert.ok(best, 'Expected getPuzzleBestMoveForStep to resolve a move');
+    assert.strictEqual(best.uci, 'g6g7');
+    assert.strictEqual(best.san, 'Qg7#');
+    assert.strictEqual(best.from, 'g6');
+    assert.strictEqual(best.to, 'g7');
+    assert.strictEqual(PuzzlesModule.getPuzzleBestMoveForStep(puzzle, 5, puzzle.fen), null);
+
+    const puzzlesHtml = fs.readFileSync(path.join(ROOT, 'src/puzzles/puzzles.html'), 'utf8');
+    assert.ok(puzzlesHtml.includes('id="btn-best-move"'), 'Missing #btn-best-move in puzzles.html');
+    assert.ok(puzzlesHtml.includes('id="btn-post-best-move"'), 'Missing #btn-post-best-move in puzzles.html');
+
+    const reviewHtml = fs.readFileSync(path.join(ROOT, 'src/review/review.html'), 'utf8');
+    assert.ok(reviewHtml.includes('id="btn-retry-best-move"'), 'Missing #btn-retry-best-move in review.html');
+  });
+
+  await test('Eye-Care Night Dark Mode, single Stockfish 19 engine, full CPU worker scaling & bug fixes are valid', () => {
+    // 1. Extra engines removed; Stockfish 19 Lite is sole engine while full CPU scaling (hw - 1 up to 24) works
+    assert.strictEqual(fs.existsSync(path.join(ROOT, 'src/review/lib/lozza.js')), false, 'lozza.js must not be bundled');
+    assert.strictEqual(EnginePoolModule.ENGINE_CATALOG, undefined);
+    const pool = new EnginePoolModule.EnginePool({ workers: 'auto' });
+    assert.strictEqual(pool.engineLabel, 'Stockfish 19 Lite');
+    assert.ok(pool.poolSize >= 2 && pool.poolSize <= 24);
+
+    // 2. Custom Dark Board & Pieces CSS (replaces ONLY board & pieces, never changes website theme)
+    const nightCss = buildChessComNightModeCss();
+    assert.ok(nightCss.includes('--theme-board-style-image: url("data:image/svg+xml'), 'Expected custom dark board SVG variable');
+    assert.ok(nightCss.includes('--theme-piece-set-wp:') && nightCss.includes('--theme-piece-set-bk:'), 'Expected all 12 custom dark piece variables');
+    assert.ok(nightCss.includes('.piece.wp') && nightCss.includes('.piece.bk'), 'Expected direct piece class overrides');
+    assert.ok(
+      !nightCss.includes('--theme-background-color') &&
+      !nightCss.includes('.sidebar-component') &&
+      !nightCss.includes('.clock-white'),
+      'Dark board/pieces mode must NOT modify website theme'
+    );
+
+    const nightBoardUri = ChessAssets.getNightDarkBoardDataUri();
+    const nightPieceMap = ChessAssets.buildNightDarkPieceUrlMap();
+    assert.ok(nightBoardUri.startsWith('data:image/svg+xml') && nightBoardUri.includes('%235d6675') && nightBoardUri.includes('%23272c35'));
+    assert.strictEqual(Object.keys(nightPieceMap).length, 12);
+    assert.ok(Object.values(nightPieceMap).every((u) => u.startsWith('data:image/svg+xml')));
+
+    const popupHtml = fs.readFileSync(path.join(ROOT, 'src/popup/popup.html'), 'utf8');
+    const reviewHtml = fs.readFileSync(path.join(ROOT, 'src/review/review.html'), 'utf8');
+    assert.ok(popupHtml.includes('id="toggle-night-mode"') && !popupHtml.includes('id="popup-engine"'));
+    assert.ok(reviewHtml.includes('id="setting-night-mode"') && !reviewHtml.includes('value="lozza-11"'));
+
+    // 3. Exact 8x8 spectator overlay grid rect snapping
+    const mockInnerCoords = {
+      getBoundingClientRect: () => ({ left: 120.5, top: 80.25, width: 640, height: 640, right: 760.5, bottom: 720.25 })
+    };
+    const mockWrapperBoard = {
+      matches: () => false,
+      querySelector: (sel) => (sel.includes('wc-chess-board') ? {
+        matches: () => true,
+        querySelector: (s2) => (s2.includes('svg.coordinates') ? mockInnerCoords : null),
+        getBoundingClientRect: () => ({ left: 100, top: 80, width: 660, height: 660, right: 760, bottom: 740 })
+      } : null),
+      getBoundingClientRect: () => ({ left: 90, top: 70, width: 680, height: 700, right: 770, bottom: 770 })
+    };
+    assert.deepStrictEqual(getExactBoardGridRect(mockWrapperBoard), {
+      left: 120.5,
+      top: 80.25,
+      width: 640,
+      height: 640,
+      right: 760.5,
+      bottom: 720.25
+    });
+
+    // 4. Bug fixes verification (Personal Mistake createdAt timestamp, non-destructive arrow refresh, Retry moves unit)
+    const reviewAppSrc = fs.readFileSync(path.join(ROOT, 'src/review/js/review-app.js'), 'utf8');
+    const puzzlesJsSrc = fs.readFileSync(path.join(ROOT, 'src/puzzles/puzzles.js'), 'utf8');
+    assert.ok(reviewAppSrc.includes('function refreshBoardArrowsOnly()'), 'Expected non-destructive refreshBoardArrowsOnly()');
+    assert.ok(reviewAppSrc.includes('state.retrySolved'), 'Expected double-solve guard in Retry Mistake');
+    assert.ok(!puzzlesJsSrc.includes('dragPieceCode'), 'Expected dragPieceCode typo fixed to dragPieceChar');
   });
 
   if (failed > 0) {

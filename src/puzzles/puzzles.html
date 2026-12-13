@@ -201,13 +201,16 @@
         <!-- Bottom Action Controls -->
         <footer class="sidebar-footer">
           <div id="solving-controls" class="footer-row">
-            <button id="btn-hint" type="button" class="btn-secondary">
+            <button id="btn-best-move" type="button" class="btn-secondary" title="View Best Move Arrow (B)">
+              <span>🎯 Best Move</span>
+            </button>
+            <button id="btn-hint" type="button" class="btn-secondary" title="Get Hint (H)">
               <span>💡 Hint</span>
             </button>
-            <button id="btn-retry" type="button" class="btn-secondary hidden">
+            <button id="btn-retry" type="button" class="btn-secondary hidden" title="Retry Move (R)">
               <span>↻ Retry</span>
             </button>
-            <button id="btn-solution" type="button" class="btn-secondary">
+            <button id="btn-solution" type="button" class="btn-secondary" title="Show Full Solution">
               <span>👁 Solution</span>
             </button>
           </div>
@@ -216,9 +219,14 @@
             <button id="btn-next-puzzle" type="button" class="btn-primary-green btn-next-big">
               <span>Next Puzzle →</span>
             </button>
-            <button id="btn-analyze-stockfish" type="button" class="btn-secondary btn-full">
-              <span>🔍 Open in Analysis</span>
-            </button>
+            <div class="footer-row">
+              <button id="btn-post-best-move" type="button" class="btn-secondary" title="View Best Move Arrow (B)">
+                <span>🎯 Best Move</span>
+              </button>
+              <button id="btn-analyze-stockfish" type="button" class="btn-secondary">
+                <span>🔍 Analysis</span>
+              </button>
+            </div>
           </div>
         </footer>
       </aside>

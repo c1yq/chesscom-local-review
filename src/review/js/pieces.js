@@ -168,13 +168,19 @@
   }
 
   // Fallback inline Neo vector SVGs (used if offline or for mini captured piece silhouettes)
-  function getPieceSvg(pieceChar) {
+  function getPieceSvg(pieceChar, paletteOverride = null) {
     if (!pieceChar) return '';
     const isWhite = pieceChar === pieceChar.toUpperCase();
     const t = pieceChar.toLowerCase();
-    const fill = isWhite ? '#ffffff' : '#312e2b';
-    const stroke = isWhite ? '#2c2a27' : '#141311';
-    const inner = isWhite ? '#2c2a27' : '#d6d4d0';
+    const fill = paletteOverride
+      ? (isWhite ? paletteOverride.whiteFill : paletteOverride.blackFill)
+      : (isWhite ? '#ffffff' : '#312e2b');
+    const stroke = paletteOverride
+      ? (isWhite ? paletteOverride.whiteStroke : paletteOverride.blackStroke)
+      : (isWhite ? '#2c2a27' : '#141311');
+    const inner = paletteOverride
+      ? (isWhite ? paletteOverride.whiteInner : paletteOverride.blackInner)
+      : (isWhite ? '#2c2a27' : '#d6d4d0');
 
     const shapes = {
       p: `<path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z" fill="${fill}" stroke="${stroke}" stroke-width="2" stroke-linecap="round"/>`,
@@ -219,7 +225,57 @@
 
     const body = shapes[t];
     if (!body) return '';
-    return `<svg viewBox="0 0 45 45" class="piece-svg" aria-hidden="true">${body}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45" class="piece-svg" aria-hidden="true">${body}</svg>`;
+  }
+
+  const NIGHT_DARK_BOARD_COLORS = Object.freeze({
+    light: '#565e6b',
+    dark: '#2c313a',
+    coordLight: '#242932',
+    coordDark: '#9aa5b8',
+    highlight: 'rgba(232, 184, 75, 0.34)'
+  });
+
+  const NIGHT_DARK_PIECE_PALETTE = Object.freeze({
+    whiteFill: '#cfd6e2',
+    whiteStroke: '#151921',
+    whiteInner: '#2c3340',
+    blackFill: '#1c2028',
+    blackStroke: '#8592a8',
+    blackInner: '#96a3ba'
+  });
+
+  let cachedNightBoardUri = null;
+  function getNightDarkBoardDataUri() {
+    if (cachedNightBoardUri) return cachedNightBoardUri;
+    let rects =
+      '<defs>' +
+      '<linearGradient id="dl" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#5d6675"/><stop offset="100%" stop-color="#4e5664"/></linearGradient>' +
+      '<linearGradient id="dd" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#313742"/><stop offset="100%" stop-color="#272c35"/></linearGradient>' +
+      '</defs>' +
+      '<rect width="800" height="800" fill="url(#dd)"/>';
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        if ((r + c) % 2 === 0) {
+          rects += `<rect x="${c * 100}" y="${r * 100}" width="100" height="100" fill="url(#dl)"/>`;
+        }
+      }
+    }
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800">${rects}</svg>`;
+    cachedNightBoardUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    return cachedNightBoardUri;
+  }
+
+  let cachedNightPieceUrls = null;
+  function buildNightDarkPieceUrlMap() {
+    if (cachedNightPieceUrls) return { ...cachedNightPieceUrls };
+    const map = {};
+    for (const ch of ['P', 'N', 'B', 'R', 'Q', 'K', 'p', 'n', 'b', 'r', 'q', 'k']) {
+      const svg = getPieceSvg(ch, NIGHT_DARK_PIECE_PALETTE);
+      map[ch] = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    }
+    cachedNightPieceUrls = map;
+    return { ...map };
   }
 
   /**
@@ -650,6 +706,9 @@
     getDefaultAvatarSvg,
     getPieceSvg,
     getPieceHtml,
+    NIGHT_DARK_BOARD_COLORS,
+    getNightDarkBoardDataUri,
+    buildNightDarkPieceUrlMap,
     getFigurineSvg,
     getCoachAvatarSvg,
     buildMonotoneEvalSvgPath,
