@@ -843,7 +843,8 @@
         }
         // Expire caches older than 24h or legacy >1,000-game full caches
         const isExpired = cached.fetchedAt && Date.now() - cached.fetchedAt > 24 * 60 * 60 * 1000;
-        if (isExpired || (cached.archived > 1000 && !cached.sampledLastTenPercent)) {
+        const oldSample = cached.sampledLastTenPercent && cached.archived > 500 && cached.sampleVersion !== 2;
+        if (isExpired || oldSample || (cached.archived > 1000 && !cached.sampledLastTenPercent)) {
           this.previous = cached.totalArchived ?? cached.archived;
           return;
         }
@@ -880,9 +881,10 @@
           this.emit();
         }
 
+        // Page offsets depend on pageSize. Trim the last response locally.
+        const pageSize = Math.min(500, sampleCap ?? 500);
         for (;;) {
           if (!isCurrent()) throw new CancelledOperationError();
-          const pageSize = sampleCap !== null ? Math.min(500, Math.max(50, sampleCap - this.loaded)) : 500;
           const { games, received, total } = await this.patiently(
             () => fetchGamesPage(this.username, uuid, this.page, pageSize),
             isCurrent
@@ -914,6 +916,7 @@
           if (received < pageSize || (sampleCap !== null && this.loaded >= sampleCap)) break;
           this.emit();
         }
+        this.result.sampleVersion = 2;
         this.result.fetchedAt = Date.now();
         this.result.archived = this.loaded;
         this.total = this.loaded;
@@ -2638,6 +2641,7 @@
       parseClientDevice,
       aggregateWindowStats,
       computeSampleAccuracy,
+      AllTimeAccuracyLoader,
       computeAccountAge,
       formatRelativeAge
     };

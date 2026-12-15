@@ -1,11 +1,11 @@
 # Chess.com Local Game Review
 
-[![Version](https://img.shields.io/badge/version-v2.5.0-81b64c?style=flat-square)](https://github.com/c1yq/chesscom-local-review/releases/latest)
+[![Version](https://img.shields.io/badge/version-v2.6.1-81b64c?style=flat-square)](https://github.com/c1yq/chesscom-local-review/releases/latest)
 [![Manifest V3](https://img.shields.io/badge/Manifest-V3-3b82f6?style=flat-square)](#installation)
 [![Browsers](https://img.shields.io/badge/Chrome%20%7C%20Brave%20%7C%20Edge%20%7C%20Firefox%20%7C%20LibreWolf-262421?style=flat-square)](#installation)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue?style=flat-square)](LICENSE)
 
-A local, privacy-first browser extension for **Chess.com** powered by **Stockfish 19 Lite (WebAssembly)**. Get Chess.com-style Game Reviews, live Spectator analysis, Player Stats, Midnight-Slate Dark Board & Pieces, and 4,250 offline Lichess puzzles — computed **100% locally on your CPU**.
+A local, privacy-first browser extension for **Chess.com** powered by **Stockfish 19 Lite (WebAssembly)**. Get Chess.com-style Game Reviews, live Spectator analysis, Player Stats, five night board themes, and 4,250 offline Lichess puzzles — computed **100% locally on your CPU**.
 
 ---
 
@@ -18,22 +18,27 @@ A local, privacy-first browser extension for **Chess.com** powered by **Stockfis
 | **Spectator Eval Bar** | Live local Stockfish bar when watching other players' games, with configurable depth (`d8` → `∞`), best-move arrow, **Why this move?** explanation card (idea, plan, clickable PV line), **Blunder / Big Swing alerts** (`??` / `?!`), and one-click **Copy FEN / PGN**. |
 | **Auto-Watch Next Game** | Automatically follows the player you're spectating into their next live game via Chess.com's presence feed, with a quick player switcher pill. |
 | **Player Stats Overlay** | Live W/L/D record, win/loss streaks, Head-to-Head (`H2H`), White/Black score split, recent form dots, rating sparkline, device icon, account age warning, and fast **last-10% All-Time Avg. accuracy** for players with >1,000 games. |
-| **Midnight-Slate Dark Board** | Low-glare custom dark chessboard and shaded pieces (leaves Chess.com's website theme untouched). Toggle from the popup or press `Alt+D`. |
+| **Night board** | Choose Lunar, Grove, Iris, Copper or Slate. Preview the board, adjust square brightness from 75% to 120% and keep your usual pieces or use the shaded set. On Chess.com the site layout and page colors stay unchanged. |
+| **Time pressure** | After reviewing a game with clock data, open Time pressure. Pick 10, 30 or 60 seconds to see mistakes, misses and blunders for each side and jump to a move. The report uses the player's previous recorded clock, skipping decisions without that reading. |
 | **Free Unlimited Puzzles** | 4,250 bundled Lichess CC0 puzzles, Rated mode, Theme & Rating filters, Puzzle Rush, Live Lichess Daily puzzle, **View Best Move**, and drills built from your own mistakes. |
 | **Modular Toggles** | Turn off **Free Game Analysis**, **Free Unlimited Puzzles**, **Spectator Eval Bar**, **Player Stats**, or any individual feature cleanly from the popup. |
 
 ---
 
+### Night board settings
+
+Click a palette in the popup to turn it on. The selection syncs locally with Review Studio and Puzzles. You can also use Settings > Interface > Save in Review Studio, or the board settings in Puzzles. Toggle the night board off to restore your usual theme. Reset restores Lunar at 100% with shaded pieces. The shaded set uses scalable vector artwork. Turn off **Keep my pieces** to see it. Run `node scripts/build-night-preview.js` and open `night-board-preview-v2.6.1.html` to inspect all five palettes in Close-up view.
+
 ## Installation
 
 ### Chrome / Brave / Edge
-1. Download `chesscom-local-review-v2.5.0.zip` from the [**Latest Release**](https://github.com/c1yq/chesscom-local-review/releases/latest) and extract it to a permanent folder.
+1. Download `chesscom-local-review-v2.6.1.zip` from the [**Latest Release**](https://github.com/c1yq/chesscom-local-review/releases/latest) and extract it to a permanent folder.
 2. Open `chrome://extensions` (or `brave://extensions` / `edge://extensions`) and enable **Developer mode**.
 3. Click **Load unpacked** and select the extracted folder (containing `manifest.json`).
 4. Refresh any open Chess.com tabs.
 
 ### Firefox / LibreWolf (128+)
-1. Download `chesscom-local-review-v2.5.0-firefox.xpi` from the [**Latest Release**](https://github.com/c1yq/chesscom-local-review/releases/latest).
+1. Download `chesscom-local-review-v2.6.1-firefox.xpi` from the [**Latest Release**](https://github.com/c1yq/chesscom-local-review/releases/latest).
 2. **Temporary install:** Open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on...** → select the `.xpi` (or `dist/firefox/manifest.json` from a local build).
 3. **Permanent install (LibreWolf / Firefox ESR / Dev Edition):** Set `xpinstall.signatures.required` to `false` in `about:config`, then go to `about:addons` → ⚙ → **Install Add-on From File...** → select the `.xpi`.
 4. Click the extension icon and press **Grant Site Access** if prompted, then refresh Chess.com.
@@ -88,7 +93,7 @@ Requires Node.js 18+.
 # Build Chrome .zip, Firefox .xpi, and unpacked dist/firefox/
 node scripts/build-packages.js
 
-# Run the full 28-test verification suite (includes real Stockfish WASM tests)
+# Run the full verification suite (includes real Stockfish WASM tests)
 node tests/verify-extension.js
 ```
 

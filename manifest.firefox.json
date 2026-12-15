@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Chess.com Local Game Review",
-  "version": "2.5.0",
+  "version": "2.6.1",
   "description": "Local Chess.com Game Review, Play vs Stockfish, Player Stats (W/L/D, Streaks, Sparkline & H2H), Spectator Eval Bar & Free Puzzles.",
   "browser_specific_settings": {
     "gecko": {
@@ -28,6 +28,7 @@
       "src/review/js/engine-worker.js",
       "src/review/js/engine-pool.js",
       "src/offscreen/offscreen.js",
+      "src/review/js/game-library.js",
       "src/background/service-worker.js"
     ]
   },
@@ -48,6 +49,7 @@
       ],
       "js": [
         "src/review/js/chess.js",
+        "src/night.js",
         "src/content/content.js",
         "src/content/player-stats.js"
       ],

@@ -156,9 +156,11 @@
     if (toggleAutoWatch) {
       toggleAutoWatch.checked = s.autoWatchGames === true;
     }
-    if (toggleNightMode) {
-      toggleNightMode.checked = s.nightDarkMode === true;
-    }
+    const nightEditor = window.createNightEditor(document.getElementById('night-editor'), toggleNightMode, s, (settings) => {
+      window.CLGRNight.apply(document.documentElement, settings);
+      persistQuick(settings).catch(() => showError('Could not save your board settings.'));
+    });
+    window.CLGRNight.apply(document.documentElement, s);
     const playerStatsOn = ps.enabled !== false && s.playerStatsEnabled !== false;
     if (togglePlayerStats) {
       togglePlayerStats.checked = playerStatsOn;
@@ -176,7 +178,13 @@
     syncPuzzlesButtonVisibility();
 
     let persistChain = Promise.resolve();
-    const persistQuick = () => {
+    let pendingNightWrites = 0;
+    const persistQuick = (eventOrSettings) => {
+      // Only a board edit owns the night fields. A queued write must never read
+      // an older selection echoed back through storage.onChanged.
+      const nightPatch = typeof eventOrSettings?.nightDarkMode === 'boolean'
+        ? window.CLGRNight.options(eventOrSettings) : null;
+      if (nightPatch) pendingNightWrites++;
       syncPuzzlesButtonVisibility();
       const job = async () => {
         const latest = await chrome.storage.local.get(['reviewSettings', 'playerStatsSettings']);
@@ -186,7 +194,6 @@
         const rawEb = evalDepthSelect ? evalDepthSelect.value : '18';
         const nextEbDepth = rawEb === 'infinite' ? 'infinite' : (parseInt(rawEb, 10) || 18);
         const bestMoveEnabled = toggleEvalBestMove ? Boolean(toggleEvalBestMove.checked) : true;
-        const nightDarkMode = toggleNightMode ? Boolean(toggleNightMode.checked) : false;
         const statsEnabled = togglePlayerStats ? Boolean(togglePlayerStats.checked) : true;
         if (statsIntervalSelect) {
           statsIntervalSelect.disabled = !statsEnabled;
@@ -205,7 +212,7 @@
             spectatorShowBestMove: bestMoveEnabled,
             showBestMove: cur.showBestMove !== false,
             autoWatchGames: toggleAutoWatch ? Boolean(toggleAutoWatch.checked) : false,
-            nightDarkMode,
+            ...nightPatch,
             playerStatsEnabled: statsEnabled,
             puzzlesEnabled: Boolean(toggleFreePuzzles.checked),
             analysisEnabled: toggleFreeAnalysis ? Boolean(toggleFreeAnalysis.checked) : true,
@@ -219,7 +226,9 @@
           }
         });
       };
-      persistChain = persistChain.then(job, job);
+      persistChain = persistChain.then(job, job).finally(() => {
+        if (nightPatch) pendingNightWrites--;
+      });
       return persistChain;
     };
 
@@ -232,7 +241,12 @@
     toggleSpectatorEval.addEventListener('change', persistQuick);
     if (toggleEvalBestMove) toggleEvalBestMove.addEventListener('change', persistQuick);
     if (toggleAutoWatch) toggleAutoWatch.addEventListener('change', persistQuick);
-    if (toggleNightMode) toggleNightMode.addEventListener('change', persistQuick);
+    chrome.storage.onChanged?.addListener((changes, area) => {
+      if (area !== 'local' || !changes.reviewSettings || pendingNightWrites) return;
+      const next = changes.reviewSettings.newValue || {};
+      nightEditor.update(next);
+      window.CLGRNight.apply(document.documentElement, next);
+    });
     if (togglePlayerStats) togglePlayerStats.addEventListener('change', persistQuick);
     if (statsIntervalSelect) statsIntervalSelect.addEventListener('change', persistQuick);
     toggleFreePuzzles.addEventListener('change', persistQuick);
@@ -269,8 +283,8 @@
     const isChessCom = Boolean(activeTab?.url && /^https:\/\/([^/]+\.)?chess\.com\//i.test(activeTab.url));
     if (!isChessCom || !activeTab?.id) {
       statusCard.className = 'status-card';
-      statusTitle.textContent = 'No Chess.com Game Open';
-      statusSubtitle.textContent = 'Open a finished game or paste a PGN.';
+      statusTitle.textContent = 'Ready to review';
+      statusSubtitle.textContent = 'Open a finished game or import a PGN.';
       studioActions.classList.remove('hidden');
       return;
     }

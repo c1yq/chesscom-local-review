@@ -327,7 +327,7 @@
           return entry;
         });
       const top = pvLines[0] || null;
-      const plyDepth = job.maxDepth || job.targetDepth;
+      const plyDepth = job.maxDepth;
       const moveDepth = pliesToMoves(plyDepth);
       return {
         engine: 'stockfish-19-wasm',
@@ -353,7 +353,9 @@
       this.busy = false;
 
       const res = this._buildResult(job);
-      if (!res.bestMoveUci && bestMoveFromCmd) {
+      if (job.timedOut) res.timedOut = true;
+      // Skill Level can deliberately choose a different move from PV 1.
+      if (bestMoveFromCmd && bestMoveFromCmd !== res.bestMoveUci) {
         res.bestMoveUci = bestMoveFromCmd;
         const san = job.game.uciLineToSan([bestMoveFromCmd]);
         res.bestMoveSan = san[0] || bestMoveFromCmd;
@@ -392,7 +394,7 @@
         this.currentJob = null;
         this.busy = false;
         this.worker.postMessage('stop');
-        prevJob.resolve(this._buildResult(prevJob));
+        prevJob.resolve({ ...this._buildResult(prevJob), aborted: true });
       }
 
       if (this._outstandingGoCount > 0) {
@@ -412,7 +414,6 @@
           game,
           sideToMove: game.turn,
           depthUnit,
-          targetDepth: targetPlies,
           unlimited,
           multiPv,
           maxDepth: 0,
@@ -445,6 +446,7 @@
 
         job.timer = setTimeout(() => {
           if (this.currentJob === job) {
+            job.timedOut = true;
             this.worker.postMessage('stop');
             setTimeout(() => {
               if (this.currentJob === job) {
@@ -665,7 +667,7 @@
 
       const lw = await this._ensureLiveWorker();
       const res = await lw.analyze(fen, options);
-      if (res && !res.aborted && !skipCache) this.cache.set(cacheKey, res);
+      if (res && !res.aborted && !res.timedOut && !skipCache && res.depth >= depth) this.cache.set(cacheKey, res);
       return res;
     }
 
@@ -738,7 +740,7 @@
                 maxTimeMs: item.maxTimeMs || 4500
               });
               if (res && !res.aborted) {
-                this.cache.set(item.cacheKey, res);
+                if (!res.timedOut && res.plyDepth >= item.depth) this.cache.set(item.cacheKey, res);
                 results.set(item.key, res);
               }
               if (onProgress) {
@@ -874,10 +876,10 @@
         }
       });
 
-      if (!res || reqId !== this.liveRequestId) return null;
-      if (!unlimited && res.depth >= depth) {
+      if (!res || res.aborted || reqId !== this.liveRequestId) return null;
+      if (!res.timedOut && !unlimited && res.depth >= depth) {
         this.cache.set(cacheKey, res);
-      } else if ((res.plyDepth || res.depth) >= 10) {
+      } else if (!res.timedOut && (res.plyDepth || res.depth) >= 10) {
         this.cache.set(`${fen}|d${res.depth}|u${depthUnit}|pv${multiPv}`, res);
       }
       if (onUpdate) onUpdate(res, true);

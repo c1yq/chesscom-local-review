@@ -191,17 +191,18 @@
     try {
       const cs = window.getComputedStyle(document.documentElement);
       if (cs) {
-        const bUrl = extractUrl(cs.getPropertyValue('--theme-board-style-image'));
+        const nightActive = document.documentElement?.getAttribute?.('data-clgr-night') === 'true';
+        const bUrl = !nightActive && extractUrl(cs.getPropertyValue('--theme-board-style-image'));
         if (bUrl && !theme.boardImageUrl) theme.boardImageUrl = bUrl;
 
         const cLight = (cs.getPropertyValue('--theme-board-style-coordinate-color-light') || '').trim();
-        if (cLight && !theme.coordLightColor) theme.coordLightColor = cLight;
+        if (!nightActive && cLight && !theme.coordLightColor) theme.coordLightColor = cLight;
 
         const cDark = (cs.getPropertyValue('--theme-board-style-coordinate-color-dark') || '').trim();
-        if (cDark && !theme.coordDarkColor) theme.coordDarkColor = cDark;
+        if (!nightActive && cDark && !theme.coordDarkColor) theme.coordDarkColor = cDark;
 
         const hl = (cs.getPropertyValue('--theme-board-style-highlight-color') || '').trim();
-        if (hl && !theme.highlightColor) theme.highlightColor = hl;
+        if (!nightActive && hl && !theme.highlightColor) theme.highlightColor = hl;
 
         const bgCol = (cs.getPropertyValue('--theme-background-color') || '').trim();
         if (bgCol) theme.pageBgColor = bgCol;
@@ -211,7 +212,7 @@
 
         for (const code of PIECE_CODES) {
           const pUrl = extractUrl(cs.getPropertyValue(`--theme-piece-set-${code}`));
-          if (pUrl) {
+          if (pUrl && !/^data:/i.test(pUrl)) {
             const key = code[0] === 'w' ? code[1].toUpperCase() : code[1].toLowerCase();
             if (!theme.pieceUrls[key]) theme.pieceUrls[key] = pUrl;
           }
@@ -278,6 +279,11 @@
       }
     } catch {}
 
+    // playingAs can reflect only the board orientation.
+    let isUserPlayingExplicit = game.isUserPlaying === true || game.isCurrentUserPlaying === true;
+    try {
+      if (typeof game.isUserPlaying === 'function' && game.isUserPlaying() === true) isUserPlayingExplicit = true;
+    } catch {}
     let playingAs = null;
     let gameMode = null;
     try {
@@ -287,6 +293,7 @@
       if (typeof game.getMode === 'function') {
         const m = game.getMode();
         if (m !== undefined && m !== null) {
+          if (m.isUserPlaying === true || m.isCurrentUserPlaying === true) isUserPlayingExplicit = true;
           gameMode = typeof m === 'string' ? m : (m.name || m.mode || m.type || m.id || null);
           if (!gameMode && typeof m === 'object' && (m.isSpectating || m.watching)) {
             gameMode = 'spectating';
@@ -355,6 +362,7 @@
     try {
       const opts = typeof game.getOptions === 'function' ? game.getOptions() : null;
       if (opts && typeof opts === 'object') {
+        if (opts.isUserPlaying === true || opts.isCurrentUserPlaying === true) isUserPlayingExplicit = true;
         gameOptions = {
           boardStyle: opts.boardStyle || null,
           pieceStyle: opts.pieceStyle || null,
@@ -421,6 +429,7 @@
       hasBoardEl: Boolean(boardEl),
       loggedInUser,
       playingAs,
+      isUserPlayingExplicit,
       gameMode,
       isReadOnly,
       currentFen: typeof currentFen === 'string' && currentFen.trim() ? currentFen.trim() : null,
@@ -451,6 +460,7 @@
       detail.isFlipped ? 1 : 0,
       detail.isReadOnly ? 1 : 0,
       detail.gameMode || '',
+      detail.isUserPlayingExplicit ? 1 : 0,
       Array.isArray(detail.controllerMoves) ? detail.controllerMoves.length : 0,
       detail.loggedInUser || '',
       window.location.pathname

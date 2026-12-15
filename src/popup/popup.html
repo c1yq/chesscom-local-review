@@ -5,22 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chess.com Local Game Review</title>
   <link rel="stylesheet" href="popup.css" />
+  <link rel="stylesheet" href="../night.css" />
 </head>
 <body>
   <div class="popup-root">
     <header class="popup-header">
       <div class="header-brand">
         <span class="brand-badge" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="16" height="16">
-            <path d="M10.5 3a7.5 7.5 0 104.65 13.38l4.73 4.74 1.77-1.77-4.74-4.73A7.5 7.5 0 0010.5 3zm0 2.2l1.45 2.95 3.25.47-2.35 2.29.55 3.24-2.9-1.53-2.9 1.53.55-3.24-2.35-2.29 3.25-.47L10.5 5.2z" fill="#ffffff"/>
-          </svg>
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19c0-4 6-5 6-9l-5 3-2-2 5-6V2l4 2c5 1 7 8 6 15H5Zm-1 3h16M9.6 7.6l.3-.1M14 7c2 2 3 5 2 9"/></svg>
         </span>
         <div class="brand-text">
           <h1>Local Game Review</h1>
-          <span class="brand-sub">Stockfish 19 Lite · Local</span>
+          <span class="brand-sub"><i></i>Stockfish 19 Lite &nbsp;&middot;&nbsp; Local</span>
         </div>
       </div>
-      <span id="ext-version-pill" class="version-pill">v2.5.0</span>
+      <span id="ext-version-pill" class="version-pill">v2.6.1</span>
     </header>
 
     <!-- Firefox/LibreWolf Host Permission Banner (auto-hidden once granted) -->
@@ -34,23 +33,40 @@
       <div id="status-title" class="status-title">Checking tab...</div>
       <div id="status-subtitle" class="status-subtitle"></div>
 
+      <div class="quick-actions">
       <div id="primary-actions" class="action-stack hidden">
         <button id="btn-open-tab" type="button" class="btn-green">
-          <span>Open Game in New Tab</span>
+          <span>Open review</span>
         </button>
       </div>
 
       <div id="studio-actions" class="action-stack hidden">
         <button id="btn-open-studio" type="button" class="btn-green">
-          <span>Open Game in New Tab</span>
+          <span>Review studio</span>
+        </button>
+      </div>
+        <button id="btn-open-puzzles" type="button" class="btn-puzzles">
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+            <path d="M20.5 11H19V7a2 2 0 00-2-2h-4V3.5a2.5 2.5 0 00-5 0V5H4a2 2 0 00-2 2v3.8h1.5a2.7 2.7 0 010 5.4H2V20a2 2 0 002 2h3.8v-1.5a2.7 2.7 0 015.4 0V22H17a2 2 0 002-2v-4h1.5a2.5 2.5 0 000-5z" fill="currentColor"/>
+          </svg>
+          <span>Puzzles</span>
         </button>
       </div>
     </section>
 
+    <section class="night-card">
+      <label class="night-head" for="toggle-night-mode">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M20.9 14A9 9 0 0 1 10 3.1 9 9 0 1 0 20.9 14Z"/><path d="m17 3 1 3 3 1-3 1-1 3-1-3-3-1 3-1Z" stroke-width="1.25"/></svg>
+        <strong>Night board</strong><kbd title="Toggle on Chess.com">Alt + D</kbd>
+        <span class="switch"><input id="toggle-night-mode" type="checkbox"/><span class="switch-slider"></span></span>
+      </label>
+      <div id="night-editor" class="night-editor"></div>
+    </section>
+
     <!-- ===== Spectating ===== -->
-    <details class="group" open>
+    <details class="group">
       <summary>
-        <span class="g-ico">👁</span>
+        <svg class="g-ico" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
         <span class="g-title">Spectating</span>
         <span class="g-chev" aria-hidden="true"></span>
       </summary>
@@ -113,24 +129,13 @@
     </details>
 
     <!-- ===== Board & Stats ===== -->
-    <details class="group" open>
+    <details class="group">
       <summary>
-        <span class="g-ico">♟</span>
-        <span class="g-title">Board &amp; Player Stats</span>
+        <svg class="g-ico" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M5 20V12M12 20V4M19 20V8"/></svg>
+        <span class="g-title">Player Stats</span>
         <span class="g-chev" aria-hidden="true"></span>
       </summary>
       <div class="group-body">
-        <label class="toggle-row" for="toggle-night-mode">
-          <div class="toggle-copy">
-            <span class="toggle-title">Dark Board &amp; Pieces</span>
-            <span class="toggle-desc">Low-glare board only, site theme untouched</span>
-          </div>
-          <span class="switch">
-            <input id="toggle-night-mode" type="checkbox" />
-            <span class="switch-slider"></span>
-          </span>
-        </label>
-
         <label class="toggle-row" for="toggle-player-stats">
           <div class="toggle-copy">
             <span class="toggle-title">Player Stats</span>
@@ -157,10 +162,10 @@
     </details>
 
     <!-- ===== Free Tools ===== -->
-    <details class="group" open>
+    <details class="group">
       <summary>
-        <span class="g-ico">🧩</span>
-        <span class="g-title">Free Tools</span>
+        <svg class="g-ico" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>
+        <span class="g-title">Tools &amp; engine</span>
         <span class="g-chev" aria-hidden="true"></span>
       </summary>
       <div class="group-body">
@@ -186,12 +191,7 @@
           </span>
         </label>
 
-        <button id="btn-open-puzzles" type="button" class="btn-puzzles">
-          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
-            <path d="M20.5 11H19V7a2 2 0 00-2-2h-4V3.5a2.5 2.5 0 00-5 0V5H4a2 2 0 00-2 2v3.8h1.5a2.7 2.7 0 010 5.4H2V20a2 2 0 002 2h3.8v-1.5a2.7 2.7 0 015.4 0V22H17a2 2 0 002-2v-4h1.5a2.5 2.5 0 000-5z" fill="currentColor"/>
-          </svg>
-          <span>Open Free Puzzles</span>
-        </button>
+
 
         <div class="qs-row">
           <label for="popup-depth">Review depth</label>
@@ -214,6 +214,8 @@
     <div id="popup-error" class="popup-error hidden"></div>
   </div>
 
+  <script src="../night.js"></script>
+  <script src="../night-editor.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

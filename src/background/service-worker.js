@@ -1,5 +1,5 @@
 /**
- * Background Service Worker for Chess.com Local Game Review (v2.4.1).
+ * Background Service Worker for Chess.com Local Game Review (v2.6.1).
  * - Enforces fail-closed post-game and spectator anti-cheat gates.
  * - Persists spectator tab tracking across MV3 service-worker suspend cycles.
  * - Routes verified spectator FEN evaluations to the Offscreen Stockfish 19 Lite worker.
@@ -69,6 +69,13 @@ function validateReviewPayload(payload) {
     };
   }
 
+  const tail = payload.pgn.match(/(?:^|\s)(1-0|0-1|1\/2-1\/2|\u00bd-\u00bd|\*)\s*$/)?.[1];
+  const finalToken = tail === '\u00bd-\u00bd' ? '1/2-1/2' : tail;
+  const results = [pgnResult, declaredResult, finalToken].filter(Boolean);
+  if (new Set(results).size > 1) {
+    return { ok: false, reason: 'Inconsistent game results. Wait for the finished PGN.' };
+  }
+
   const hasValidTerminalResult =
     TERMINAL_RESULTS.has(pgnResult) || TERMINAL_RESULTS.has(declaredResult);
 
@@ -115,90 +122,18 @@ function isBlockedSpectatorTabUrl(url, options = {}) {
   }
 }
 
-/**
- * Computes orphaned `game_<id>` storage keys that are no longer referenced by
- * `recentGames` or `latestGame`, preventing unbounded chrome.storage.local growth.
- * @param {object} allStorage
- * @param {Array} recentGames
- * @param {object|null} latestGame
- * @returns {string[]}
- */
-function computeOrphanedGameStorageKeys(allStorage, recentGames = [], latestGame = null) {
-  if (!allStorage || typeof allStorage !== 'object') return [];
-  const keepIds = new Set();
-  for (const g of recentGames) {
-    if (g && g.id) keepIds.add(String(g.id));
-  }
-  if (latestGame && latestGame.id) {
-    keepIds.add(String(latestGame.id));
-  }
-  const orphans = [];
-  for (const key of Object.keys(allStorage)) {
-    if (key.startsWith('game_')) {
-      const id = key.slice(5);
-      if (!keepIds.has(id)) {
-        orphans.push(key);
-      }
-    }
-  }
-  return orphans;
+// Firefox loads the shared script via its event-page manifest.
+if (typeof importScripts === 'function') importScripts('../review/js/game-library.js');
+const { computeOrphanedGameStorageKeys, createGameLibrary } =
+  typeof module !== 'undefined' && module.exports ? require('../review/js/game-library.js') : globalThis.CLGRGameLibrary;
+let libraryWriter;
+function updateLibrary(change) {
+  libraryWriter ??= createGameLibrary(chrome.storage.local);
+  return libraryWriter(change);
 }
 
-let saveGameWriteQueue = Promise.resolve();
-let saveGameSeq = 0;
-
-/**
- * Persists a validated finished game payload and theme into chrome.storage.local,
- * automatically pruning stale `game_<id>` entries beyond the 30-game recent buffer.
- * @param {object} payload
- * @returns {Promise<string>} gameId
- */
 function saveFinishedGamePayload(payload) {
-  const run = async () => {
-    const gameId = `${Date.now()}_${++saveGameSeq}`;
-    const allStored = await chrome.storage.local.get(null);
-
-    const entry = {
-      ...payload,
-      id: gameId,
-      savedAt: new Date().toISOString()
-    };
-
-    const prevRecent = Array.isArray(allStored.recentGames) ? allStored.recentGames : [];
-    const deduped = prevRecent.filter(
-      (g) =>
-        !(
-          (g.gameSignature && payload.gameSignature && g.gameSignature === payload.gameSignature) ||
-          (g.sourceUrl && payload.sourceUrl && g.sourceUrl === payload.sourceUrl && g.pgn === payload.pgn)
-        )
-    );
-    const recentGames = [entry, ...deduped].slice(0, 30);
-
-    const updates = {
-      latestGame: entry,
-      [`game_${gameId}`]: entry,
-      recentGames
-    };
-
-    if (payload.theme && typeof payload.theme === 'object') {
-      updates.lastSyncedTheme = {
-        ...(allStored.lastSyncedTheme || {}),
-        ...payload.theme
-      };
-    }
-
-    await chrome.storage.local.set(updates);
-
-    const orphanKeys = computeOrphanedGameStorageKeys(allStored, recentGames, entry);
-    if (orphanKeys.length > 0 && chrome.storage.local.remove) {
-      await chrome.storage.local.remove(orphanKeys);
-    }
-
-    return gameId;
-  };
-  const task = saveGameWriteQueue.then(run, run);
-  saveGameWriteQueue = task.catch(() => {});
-  return task;
+  return updateLibrary({ action: 'save', payload });
 }
 
 /**
@@ -428,7 +363,7 @@ async function ensureChessComTabScripts(tabId) {
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
-      files: ['src/review/js/chess.js', 'src/content/content.js', 'src/content/player-stats.js'],
+      files: ['src/review/js/chess.js', 'src/night.js', 'src/content/content.js', 'src/content/player-stats.js'],
       world: 'ISOLATED'
     });
   } catch {}
@@ -633,6 +568,21 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
           sendResponse({ ok: false, error: err?.message || String(err) });
         }
       })();
+      return true;
+    }
+
+    if (message.type === 'UPDATE_REVIEW_LIBRARY') {
+      const { action, payload, meta } = message;
+      if (sender?.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('src/review/review.html') ||
+          !['summary', 'remove', 'clear'].includes(action) ||
+          (action === 'summary' && !validateReviewPayload(payload).ok)) {
+        sendResponse({ ok: false, error: 'Invalid review library request.' });
+        return false;
+      }
+      updateLibrary({ action, payload, meta }).then(
+        (gameId) => sendResponse({ ok: true, gameId }),
+        (err) => sendResponse({ ok: false, error: String(err) })
+      );
       return true;
     }
 

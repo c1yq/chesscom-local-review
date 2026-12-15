@@ -1,12 +1,12 @@
 :root {
-  --bg-app: #302e2b;
-  --bg-panel: #262421;
+  --bg-app: var(--night-panel, #302e2b);
+  --bg-panel: var(--night-panel, #262421);
   --bg-panel-alt: #21201d;
-  --bg-card: #1f1e1b;
-  --border-subtle: #3a3733;
+  --bg-card: var(--night-lower, #1f1e1b);
+  --border-subtle: var(--night-edge, #3a3733);
   --text-primary: #ffffff;
-  --text-secondary: #c3c2c0;
-  --text-muted: #8b8987;
+  --text-secondary: var(--night-secondary, #c3c2c0);
+  --text-muted: var(--night-muted, #8b8987);
   --accent-green: #81b64c;
   --accent-green-hover: #95c85c;
   --accent-green-dark: #537a32;
@@ -110,7 +110,7 @@ html, body {
 }
 
 .board-ctrl-icon.active {
-  color: #c3c2c0;
+  color: var(--night-secondary, #c3c2c0);
 }
 
 /* Evaluation Bar (1:1 Chess.com proportions) */
@@ -130,14 +130,14 @@ html, body {
   border-radius: 3px;
   overflow: hidden;
   position: relative;
-  background: #403d39;
+  background: var(--night-raised, #403d39);
   display: flex;
   flex-direction: column;
   cursor: pointer;
 }
 
 .eval-fill-black {
-  background: #403d39;
+  background: var(--night-raised, #403d39);
   width: 100%;
   height: 50%;
   flex-shrink: 0;
@@ -168,7 +168,7 @@ html, body {
 
 .eval-score.bottom {
   bottom: 6px;
-  color: #403d39;
+  color: var(--night-raised, #403d39);
 }
 
 /* Player Info Bars */
@@ -192,7 +192,7 @@ html, body {
   width: 34px;
   height: 34px;
   border-radius: 3px;
-  background: #3d3a36;
+  background: var(--night-raised, #3d3a36);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -261,7 +261,7 @@ html, body {
 }
 
 .accuracy-badge {
-  background: #262421;
+  background: var(--night-panel, #262421);
   border: 1px solid #3e3b37;
   color: #ffffff;
   border-radius: 4px;
@@ -284,13 +284,13 @@ html, body {
 }
 
 .clock-pill.clock-dark {
-  background: #262421;
+  background: var(--night-panel, #262421);
   color: #9e9c99;
 }
 
 .clock-pill.clock-light {
   background: #ffffff;
-  color: #262421;
+  color: var(--night-panel, #262421);
 }
 
 /* 8x8 Chessboard */
@@ -489,7 +489,7 @@ html, body {
 }
 
 .sidebar-header {
-  background: #211f1c;
+  background: var(--night-lower, #211f1c);
   flex-shrink: 0;
 }
 
@@ -501,14 +501,14 @@ html, body {
   justify-content: space-between;
   padding: 0 14px;
   position: relative;
-  background: #211f1c;
+  background: var(--night-lower, #211f1c);
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .header-back-btn {
   border: none;
   background: transparent;
-  color: #c3c2c0;
+  color: var(--night-secondary, #c3c2c0);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -626,7 +626,7 @@ html, body {
   width: 100%;
   height: 4px;
   border-radius: 999px;
-  background: #383531;
+  background: var(--night-raised, #383531);
   overflow: hidden;
 }
 
@@ -658,7 +658,7 @@ html, body {
 .coach-section {
   padding: 12px 14px 10px;
   background: var(--bg-panel);
-  border-bottom: 1px solid #1f1e1b;
+  border-bottom: 1px solid var(--night-lower, #1f1e1b);
   flex-shrink: 0;
 }
 
@@ -677,7 +677,7 @@ html, body {
 .coach-bubble {
   flex: 1;
   background: #ffffff;
-  color: #262421;
+  color: var(--night-panel, #262421);
   border-radius: 10px;
   padding: 10px 13px;
   position: relative;
@@ -718,11 +718,11 @@ html, body {
 .coach-headline {
   font-size: 14px;
   font-weight: 800;
-  color: #262421;
+  color: var(--night-panel, #262421);
 }
 
 .coach-eval-pill {
-  background: #312e2b;
+  background: var(--night-panel, #312e2b);
   color: #ffffff;
   border-radius: 4px;
   padding: 2px 7px;
@@ -734,7 +734,7 @@ html, body {
 .coach-text {
   font-size: 13px;
   line-height: 1.44;
-  color: #312e2b;
+  color: var(--night-panel, #312e2b);
   user-select: text;
 }
 
@@ -751,7 +751,7 @@ html, body {
   gap: 5px;
   border: 1px solid #d8d6d1;
   background: #edeae5;
-  color: #312e2b;
+  color: var(--night-panel, #312e2b);
   border-radius: 5px;
   padding: 5px 10px;
   font-size: 11.5px;
@@ -775,7 +775,7 @@ html, body {
   align-items: center;
   gap: 4px;
   padding: 5px 8px;
-  background: #1f1e1b;
+  background: var(--night-lower, #1f1e1b);
   border-radius: 4px;
   overflow-x: auto;
   scrollbar-width: none;
@@ -861,7 +861,7 @@ html, body {
 }
 
 .play-engine-select {
-  background: #23211e;
+  background: var(--night-panel, #23211e);
   color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 4px;
@@ -945,7 +945,7 @@ html, body {
   align-items: center;
   justify-content: space-between;
   padding: 8px 14px;
-  background: #262421;
+  background: var(--night-panel, #262421);
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   font-size: 12px;
   color: #9e9c99;
@@ -962,7 +962,7 @@ html, body {
   width: 26px;
   height: 15px;
   border-radius: 999px;
-  background: #4e4b47;
+  background: var(--night-edge, #4e4b47);
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
@@ -973,8 +973,8 @@ html, body {
   width: 11px;
   height: 11px;
   border-radius: 50%;
-  background: #c3c2c0;
-  color: #262421;
+  background: var(--night-secondary, #c3c2c0);
+  color: var(--night-panel, #262421);
   font-size: 8px;
   font-weight: 900;
   display: inline-flex;
@@ -983,7 +983,7 @@ html, body {
 }
 
 .analysis-toggle-label {
-  color: #c3c2c0;
+  color: var(--night-secondary, #c3c2c0);
   font-weight: 600;
 }
 
@@ -1021,7 +1021,7 @@ html, body {
   flex-direction: column;
   gap: 4px;
   padding: 8px 12px;
-  background: #262421;
+  background: var(--night-panel, #262421);
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   flex-shrink: 0;
 }
@@ -1048,12 +1048,12 @@ html, body {
   font-weight: 800;
   font-size: 11.5px;
   background: #ffffff;
-  color: #262421;
+  color: var(--night-panel, #262421);
   flex-shrink: 0;
 }
 
 .engine-line-score.black-adv {
-  background: #403d39;
+  background: var(--night-raised, #403d39);
   color: #ffffff;
 }
 
@@ -1068,7 +1068,7 @@ html, body {
 }
 
 .engine-line-chevron {
-  color: #8b8987;
+  color: var(--night-muted, #8b8987);
   font-size: 11px;
   flex-shrink: 0;
 }
@@ -1084,7 +1084,7 @@ html, body {
   align-items: center;
   justify-content: space-between;
   padding: 8px 14px;
-  background: #211f1c;
+  background: var(--night-lower, #211f1c);
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   color: #9e9c99;
   font-size: 12px;
@@ -1099,7 +1099,7 @@ html, body {
 }
 
 .eco-tag {
-  background: #302e2b;
+  background: var(--night-panel, #302e2b);
   color: #d6d4d0;
   font-size: 10.5px;
   font-weight: 800;
@@ -1126,7 +1126,7 @@ html, body {
   align-items: center;
   justify-content: space-between;
   padding: 9px 14px;
-  background: #262421;
+  background: var(--night-panel, #262421);
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   flex-shrink: 0;
 }
@@ -1158,7 +1158,7 @@ html, body {
 .eval-graph-container {
   width: 100%;
   height: 76px;
-  background: #403d39;
+  background: var(--night-raised, #403d39);
   border-radius: 5px;
   overflow: hidden;
   flex-shrink: 0;
@@ -1174,7 +1174,7 @@ html, body {
 
 /* 1:1 Chess.com 3-Column Game Overview Table (game-overview-component) */
 .game-overview-component {
-  background: #1f1e1b;
+  background: var(--night-lower, #1f1e1b);
   border-radius: 6px;
   padding: 9px 14px;
   display: flex;
@@ -1227,7 +1227,7 @@ html, body {
   width: 48px;
   height: 48px;
   border-radius: 6px;
-  background: #383531;
+  background: var(--night-raised, #383531);
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -1247,7 +1247,7 @@ html, body {
 }
 
 .result-pill {
-  background: #2b2926;
+  background: var(--night-panel, #2b2926);
   color: #9e9c99;
   padding: 2px 8px;
   border-radius: 4px;
@@ -1269,11 +1269,11 @@ html, body {
 
 .acc-score-box.white-box {
   background: #ffffff;
-  color: #262421;
+  color: var(--night-panel, #262421);
 }
 
 .acc-score-box.black-box {
-  background: #312e2b;
+  background: var(--night-panel, #312e2b);
   color: #ffffff;
   border: none;
 }
@@ -1377,17 +1377,17 @@ html, body {
   font-size: 16px;
   font-weight: 900;
   font-variant-numeric: tabular-nums;
-  background: #312e2b;
+  background: var(--night-panel, #312e2b);
   color: #ffffff;
 }
 
 .rating-pill.white-rating {
   background: #ffffff;
-  color: #262421;
+  color: var(--night-panel, #262421);
 }
 
 .rating-pill.black-rating {
-  background: #312e2b;
+  background: var(--night-panel, #312e2b);
   color: #ffffff;
   border: none;
 }
@@ -1435,7 +1435,7 @@ html, body {
   flex: 1;
   min-height: 120px;
   overflow-y: auto;
-  background: #1f1e1b;
+  background: var(--night-lower, #1f1e1b);
   border-radius: 6px;
   padding: 6px 8px;
 }
@@ -1450,8 +1450,8 @@ html, body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border: 1px solid #3a3733;
-  background: #302e2b;
+  border: 1px solid var(--night-edge, #3a3733);
+  background: var(--night-panel, #302e2b);
   color: #e2e1df;
   border-radius: 5px;
   padding: 5px 12px;
@@ -1539,7 +1539,7 @@ html, body {
 /* Footer Controls (1:1 Picture 2 Transport + Bottom Action Bar) */
 .sidebar-footer {
   padding: 8px 12px 7px;
-  background: #211f1c;
+  background: var(--night-lower, #211f1c);
   border-top: 1px solid rgba(255, 255, 255, 0.06);
   display: flex;
   flex-direction: column;
@@ -1593,7 +1593,7 @@ html, body {
   border: 1px solid #484540;
   border-bottom: 4px solid #252320;
   border-radius: 6px;
-  background: #383531;
+  background: var(--night-raised, #383531);
   color: #ffffff;
   font-size: 13.5px;
   font-weight: 800;
@@ -1606,12 +1606,12 @@ html, body {
 }
 
 .btn-key-move:hover {
-  background: #45413c;
+  background: var(--night-raised, #45413c);
 }
 
 .btn-secondary {
   border: 1px solid var(--border-subtle);
-  background: #383531;
+  background: var(--night-raised, #383531);
   color: #ffffff;
   border-radius: 6px;
   padding: 8px 12px;
@@ -1635,8 +1635,8 @@ html, body {
   height: 40px;
   border: none;
   border-radius: 6px;
-  background: #33312e;
-  color: #c3c2c0;
+  background: var(--night-raised, #33312e);
+  color: var(--night-secondary, #c3c2c0);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1645,7 +1645,7 @@ html, body {
 }
 
 .ctrl-btn:hover {
-  background: #413e3a;
+  background: var(--night-raised, #413e3a);
   color: #ffffff;
 }
 
@@ -1695,8 +1695,8 @@ html, body {
   max-width: 520px;
   max-height: 90vh;
   overflow-y: auto;
-  background: #262421;
-  border: 1px solid #3a3733;
+  background: var(--night-panel, #262421);
+  border: 1px solid var(--night-edge, #3a3733);
   border-radius: 8px;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
 }
@@ -1710,7 +1710,7 @@ html, body {
   align-items: center;
   justify-content: space-between;
   padding: 16px 20px 12px;
-  background: #262421;
+  background: var(--night-panel, #262421);
 }
 
 .modal-header h2 {
@@ -1735,8 +1735,8 @@ html, body {
 .settings-tabs-bar {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  background: #1f1e1b;
-  border-bottom: 1px solid #3a3733;
+  background: var(--night-lower, #1f1e1b);
+  border-bottom: 1px solid var(--night-edge, #3a3733);
 }
 
 .settings-tab-btn {
@@ -1783,7 +1783,7 @@ html, body {
   font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.04em;
-  color: #c3c2c0;
+  color: var(--night-secondary, #c3c2c0);
   text-transform: uppercase;
   margin-top: 4px;
 }
@@ -1798,7 +1798,7 @@ html, body {
 .settings-row-label {
   font-size: 13.5px;
   font-weight: 600;
-  color: #c3c2c0;
+  color: var(--night-secondary, #c3c2c0);
 }
 
 .settings-checkbox {
@@ -1820,7 +1820,7 @@ html, body {
 .text-input,
 .select-input {
   width: 100%;
-  background: #383531;
+  background: var(--night-raised, #383531);
   color: #ffffff;
   border: 1px solid #4b4844;
   border-radius: 5px;
@@ -1844,7 +1844,7 @@ html, body {
 }
 
 .pgn-textarea {
-  background: #1b1a18;
+  background: var(--night-lower, #1b1a18);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   resize: vertical;
 }
@@ -1876,7 +1876,7 @@ html, body {
 .sample-btn {
   text-align: left;
   border: 1px solid var(--border-subtle);
-  background: #312e2b;
+  background: var(--night-panel, #312e2b);
   color: #ffffff;
   border-radius: 6px;
   padding: 9px 12px;
@@ -1907,7 +1907,7 @@ html, body {
 
 .theme-card {
   border: 2px solid var(--border-subtle);
-  background: #1f1e1b;
+  background: var(--night-lower, #1f1e1b);
   color: #ffffff;
   border-radius: 6px;
   padding: 7px 8px;
@@ -2031,7 +2031,7 @@ html, body {
 
 .overview-sub-label {
   font-size: 11.5px;
-  color: #8b8987;
+  color: var(--night-muted, #8b8987);
 }
 
 .percentile-pill {
@@ -2043,7 +2043,7 @@ html, body {
   font-size: 11px;
   font-weight: 800;
   background: #2c2a27;
-  color: #c3c2c0;
+  color: var(--night-secondary, #c3c2c0);
 }
 
 .percentile-pill.tier-exceptional {
@@ -2093,7 +2093,7 @@ html, body {
 .load-tabs-bar {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  background: #1c1b18;
+  background: var(--night-lower, #1c1b18);
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -2142,8 +2142,8 @@ html, body {
 
 .recent-clear-btn {
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: #23211e;
-  color: #c3c2c0;
+  background: var(--night-panel, #23211e);
+  color: var(--night-secondary, #c3c2c0);
   border-radius: 4px;
   padding: 2px 7px;
   font-size: 11px;
@@ -2164,7 +2164,7 @@ html, body {
   margin-bottom: 8px;
   border-radius: 5px;
   border: 1px solid var(--border-subtle);
-  background: #1b1a18;
+  background: var(--night-lower, #1b1a18);
   color: #ffffff;
   font-size: 12.5px;
   box-sizing: border-box;
@@ -2209,7 +2209,7 @@ html, body {
   padding: 18px 12px;
   text-align: center;
   font-size: 12.5px;
-  color: #8b8987;
+  color: var(--night-muted, #8b8987);
   background: #1d1c19;
   border-radius: 6px;
   border: 1px dashed rgba(255, 255, 255, 0.1);
@@ -2277,8 +2277,8 @@ html, body {
 .recent-lichess-btn,
 .recent-delete-btn {
   border: 1px solid var(--border-subtle);
-  background: #23211e;
-  color: #8b8987;
+  background: var(--night-panel, #23211e);
+  color: var(--night-muted, #8b8987);
   border-radius: 6px;
   padding: 0 9px;
   cursor: pointer;
@@ -2306,7 +2306,7 @@ html, body {
 .settings-sub-hint {
   font-size: 11px;
   font-weight: 600;
-  color: #8b8987;
+  color: var(--night-muted, #8b8987);
 }
 
 /* Export & Shortcuts Modals */
@@ -2346,14 +2346,14 @@ html, body {
   justify-content: space-between;
   gap: 12px;
   padding: 6px 10px;
-  background: #1f1e1b;
+  background: var(--night-lower, #1f1e1b);
   border-radius: 5px;
   font-size: 12.5px;
   color: #d6d4d0;
 }
 
 .shortcut-row kbd {
-  background: #33312e;
+  background: var(--night-raised, #33312e);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-bottom-width: 2px;
   border-radius: 4px;
@@ -2379,7 +2379,7 @@ html, body {
 
 .progress-cancel-btn {
   border: 1px solid rgba(255, 255, 255, 0.16);
-  background: #302e2b;
+  background: var(--night-panel, #302e2b);
   color: #e2e1df;
   border-radius: 4px;
   padding: 1px 7px;
@@ -2396,7 +2396,7 @@ html, body {
 
 /* Pre-Analysis Ready Card (Clean Matchup & Engine Spec before Run Game Review) */
 .pre-analysis-card {
-  background: #1f1e1b;
+  background: var(--night-lower, #1f1e1b);
   border: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 7px;
   padding: 16px 14px;
@@ -2423,7 +2423,7 @@ html, body {
 .pre-player-rating {
   font-size: 11.5px;
   font-weight: 700;
-  color: #8b8987;
+  color: var(--night-muted, #8b8987);
   min-height: 15px;
 }
 
@@ -2435,7 +2435,7 @@ html, body {
 }
 
 .pre-result-pill {
-  background: #302e2b;
+  background: var(--night-panel, #302e2b);
   color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 5px;
@@ -2448,11 +2448,11 @@ html, body {
 .pre-moves-count {
   font-size: 11px;
   font-weight: 600;
-  color: #8b8987;
+  color: var(--night-muted, #8b8987);
 }
 
 .pre-engine-spec {
-  background: #262421;
+  background: var(--night-panel, #262421);
   border: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 6px;
   padding: 10px 12px;
@@ -2506,7 +2506,7 @@ html, body {
 
 .pre-link-btn {
   border: 1px solid rgba(255, 255, 255, 0.12);
-  background: #302e2b;
+  background: var(--night-panel, #302e2b);
   color: #d6d4d0;
   border-radius: 5px;
   padding: 5px 11px;
@@ -2517,7 +2517,7 @@ html, body {
 }
 
 .pre-link-btn:hover {
-  background: #3d3a36;
+  background: var(--night-raised, #3d3a36);
   color: #ffffff;
 }
 
@@ -2538,7 +2538,7 @@ html, body {
 }
 
 .promo-card {
-  background: #262421;
+  background: var(--night-panel, #262421);
   border: 1px solid #484540;
   border-radius: 8px;
   padding: 12px 14px;
@@ -2549,7 +2549,7 @@ html, body {
 .promo-title {
   font-size: 12px;
   font-weight: 800;
-  color: #c3c2c0;
+  color: var(--night-secondary, #c3c2c0);
   margin-bottom: 8px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -2565,7 +2565,7 @@ html, body {
   height: 56px;
   border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: #33312e;
+  background: var(--night-raised, #33312e);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -2575,7 +2575,7 @@ html, body {
 }
 
 .promo-btn:hover {
-  background: #46433e;
+  background: var(--night-raised, #46433e);
   border-color: var(--accent-green);
   transform: translateY(-2px);
 }
@@ -2605,8 +2605,8 @@ html, body {
 
 .explorer-toggle-btn {
   border: 1px solid rgba(255, 255, 255, 0.1);
-  background: #2b2926;
-  color: #c3c2c0;
+  background: var(--night-panel, #2b2926);
+  color: var(--night-secondary, #c3c2c0);
   border-radius: 4px;
   padding: 3px 7px;
   font-size: 11px;
@@ -2627,7 +2627,7 @@ html, body {
 }
 
 .opening-explorer-wrap {
-  background: #1c1b18;
+  background: var(--night-lower, #1c1b18);
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
   padding: 8px 12px 10px;
   display: flex;
@@ -2652,7 +2652,7 @@ html, body {
 
 .explorer-games-count {
   font-size: 11px;
-  color: #8b8987;
+  color: var(--night-muted, #8b8987);
   font-weight: 600;
 }
 
@@ -2668,7 +2668,7 @@ html, body {
 
 .explorer-seg-w {
   background: #f0f0ee;
-  color: #211f1c;
+  color: var(--night-lower, #211f1c);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2683,7 +2683,7 @@ html, body {
 }
 
 .explorer-seg-b {
-  background: #302e2b;
+  background: var(--night-panel, #302e2b);
   color: #e2e1df;
   display: flex;
   align-items: center;
@@ -2753,7 +2753,7 @@ html, body {
 
 .explorer-empty {
   font-size: 11.5px;
-  color: #8b8987;
+  color: var(--night-muted, #8b8987);
   padding: 4px 2px;
 }
 
@@ -2768,7 +2768,7 @@ html, body {
   flex: 1;
   min-height: 30px;
   border: 1px solid rgba(255, 255, 255, 0.09);
-  background: #2b2926;
+  background: var(--night-panel, #2b2926);
   color: #d6d4d0;
   border-radius: 6px;
   padding: 4px 8px;
@@ -2785,7 +2785,7 @@ html, body {
 
 .btn-overview-sub:hover,
 .btn-drill-mistakes:hover {
-  background: #383531;
+  background: var(--night-raised, #383531);
   color: #ffffff;
   border-color: rgba(255, 255, 255, 0.2);
 }
@@ -2801,7 +2801,7 @@ html, body {
   padding: 0 4px;
   border-radius: 3px;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  background: #262421;
+  background: var(--night-panel, #262421);
   color: #bab8b5;
   font-size: 9px;
   font-weight: 800;
@@ -2913,7 +2913,7 @@ html, body {
 }
 
 .tablebase-panel-wrap {
-  background: #1b1a17;
+  background: var(--night-lower, #1b1a17);
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
   padding: 8px 12px 9px;
   display: flex;
@@ -2971,7 +2971,7 @@ html, body {
   font-size: 10.5px;
   font-weight: 800;
   background: rgba(255, 255, 255, 0.08);
-  color: #c3c2c0;
+  color: var(--night-secondary, #c3c2c0);
 }
 
 .tb-move-badge.win {
@@ -3069,3 +3069,13 @@ html, body {
 .recent-opening-item .op-meta strong {
   color: #f3f2f0;
 }
+
+.clock-report { border-radius: 9px; background: var(--bg-card); color: var(--text-secondary); font-size: 12px; margin: 8px 0; padding: 9px 12px; }
+.clock-report summary { color: var(--text-primary); cursor: pointer; font-weight: 650; }
+.clock-report summary span { color: var(--night-accent, #c3c2c0); float: right; font-weight: 550; }
+:root:not([data-night]) .clock-report summary span { color: var(--text-secondary); }
+.clock-options { margin-top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.clock-options select { width: auto; margin: 0; font-size: 12px; }
+.clock-line { margin: 8px 0 4px; }
+.clock-jump { border: 1px solid var(--border-subtle); border-radius: 5px; background: var(--bg-panel); color: var(--text-primary); padding: 5px 7px; font-size: 11px; margin: 3px 4px 0 0; cursor: pointer; }
+.clock-jump:hover { border-color: currentColor; }

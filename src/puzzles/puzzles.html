@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Puzzles - Chess.com Local</title>
   <link rel="stylesheet" href="puzzles.css" />
+  <link rel="stylesheet" href="../night.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -242,6 +243,11 @@
       </div>
       <div class="modal-body">
         <div class="form-row">
+          <label for="puzzle-night">Night board</label>
+          <input type="checkbox" id="puzzle-night"/>
+        </div>
+        <div id="puzzle-night-editor" class="night-editor"></div>
+        <div class="form-row">
           <label for="select-piece-set">Piece Style (38 Official Sets)</label>
           <select id="select-piece-set" class="select-input"></select>
         </div>
@@ -255,6 +261,8 @@
     </div>
   </div>
 
+  <script src="../night.js"></script>
+  <script src="../night-editor.js"></script>
   <script src="../review/js/chess.js"></script>
   <script src="../review/js/pieces.js"></script>
   <script src="../review/js/sounds.js"></script>

@@ -4,11 +4,11 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require('../../night.js'));
   } else {
-    root.ChessAssets = factory();
+    root.ChessAssets = factory(root.CLGRNight);
   }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (night) {
   const CHESSCOM_BOARDS_CDN = 'https://images.chesscomfiles.com/chess-themes/boards';
   const CHESSCOM_PIECES_CDN = 'https://images.chesscomfiles.com/chess-themes/pieces';
 
@@ -228,55 +228,9 @@
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45" class="piece-svg" aria-hidden="true">${body}</svg>`;
   }
 
-  const NIGHT_DARK_BOARD_COLORS = Object.freeze({
-    light: '#565e6b',
-    dark: '#2c313a',
-    coordLight: '#242932',
-    coordDark: '#9aa5b8',
-    highlight: 'rgba(232, 184, 75, 0.34)'
-  });
-
-  const NIGHT_DARK_PIECE_PALETTE = Object.freeze({
-    whiteFill: '#cfd6e2',
-    whiteStroke: '#151921',
-    whiteInner: '#2c3340',
-    blackFill: '#1c2028',
-    blackStroke: '#8592a8',
-    blackInner: '#96a3ba'
-  });
-
-  let cachedNightBoardUri = null;
-  function getNightDarkBoardDataUri() {
-    if (cachedNightBoardUri) return cachedNightBoardUri;
-    let rects =
-      '<defs>' +
-      '<linearGradient id="dl" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#5d6675"/><stop offset="100%" stop-color="#4e5664"/></linearGradient>' +
-      '<linearGradient id="dd" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#313742"/><stop offset="100%" stop-color="#272c35"/></linearGradient>' +
-      '</defs>' +
-      '<rect width="800" height="800" fill="url(#dd)"/>';
-    for (let r = 0; r < 8; r++) {
-      for (let c = 0; c < 8; c++) {
-        if ((r + c) % 2 === 0) {
-          rects += `<rect x="${c * 100}" y="${r * 100}" width="100" height="100" fill="url(#dl)"/>`;
-        }
-      }
-    }
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800">${rects}</svg>`;
-    cachedNightBoardUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-    return cachedNightBoardUri;
-  }
-
-  let cachedNightPieceUrls = null;
-  function buildNightDarkPieceUrlMap() {
-    if (cachedNightPieceUrls) return { ...cachedNightPieceUrls };
-    const map = {};
-    for (const ch of ['P', 'N', 'B', 'R', 'Q', 'K', 'p', 'n', 'b', 'r', 'q', 'k']) {
-      const svg = getPieceSvg(ch, NIGHT_DARK_PIECE_PALETTE);
-      map[ch] = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-    }
-    cachedNightPieceUrls = map;
-    return { ...map };
-  }
+  const NIGHT_DARK_BOARD_COLORS = Object.freeze(night.palette());
+  const getNightDarkBoardDataUri = night.board;
+  const buildNightDarkPieceUrlMap = night.pieces;
 
   /**
    * Renders an authentic Chess.com piece sprite image with automatic 2x HiDPI (300px) srcset

@@ -728,7 +728,7 @@ async function runAll() {
 
   await test('v1.7.0 QoL & features: isCheck sound, TCN clocks, storage pruning, ECO book continuations, Left Book & My Mistakes extractor', async () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.strictEqual(manifest.version, '2.5.0');
+    assert.strictEqual(manifest.version, '2.6.1');
     assert.ok(manifest.host_permissions.includes('https://explorer.lichess.ovh/*'));
     assert.ok(manifest.content_security_policy.extension_pages.includes('https://explorer.lichess.ovh'));
 
@@ -806,7 +806,7 @@ async function runAll() {
 
   await test('v1.8.0 Pure CPU Stockfish 19 Lite engine, 7-Piece Syzygy Tablebase, SEE move accuracy & Unlimited Eval Bar depth', async () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.strictEqual(manifest.version, '2.5.0');
+    assert.strictEqual(manifest.version, '2.6.1');
     assert.ok(manifest.host_permissions.includes('https://tablebase.lichess.ovh/*'));
     assert.ok(manifest.content_security_policy.extension_pages.includes('https://tablebase.lichess.ovh'));
     assert.strictEqual(fs.existsSync(path.join(ROOT, 'src/review/js/gpu-engine.js')), false, 'gpu-engine.js must be removed');
@@ -1141,7 +1141,7 @@ async function runAll() {
     // 3. CSS & Overview 1:1 Chess.com checks (borderless #312e2b Black boxes & #403d39 eval graph)
     const reviewCss = fs.readFileSync(path.join(ROOT, 'src/review/review.css'), 'utf8');
     assert.ok(reviewCss.includes('.drag-piece-ghost') && reviewCss.includes('.chess-figurine-svg'));
-    assert.ok(reviewCss.includes('background: #403d39;'));
+    assert.ok(reviewCss.includes('background: var(--night-raised, #403d39);'));
   });
 
   await test('v2.2.0 Pure CPU Stockfish, zero GPU code, Eval Bar mate fill/signs, Watch route & HTML escaping', async () => {
@@ -1552,7 +1552,7 @@ async function runAll() {
     // 6. 30-game slice + plyDepth forwarding in service-worker.js, zero rem & viewport clamp in player-stats.css,
     // numeric H2H URL / Unix-seconds hydrateGameEntry, banner placement in review.html, and popup startup order
     const swSrc = fs.readFileSync(path.join(ROOT, 'src/background/service-worker.js'), 'utf8');
-    assert.ok(swSrc.includes('.slice(0, 30)'), 'Expected 30-game recentGames buffer in service-worker.js');
+    assert.ok(swSrc.includes('createGameLibrary'), 'Expected serialized game library in service-worker.js');
     assert.ok(swSrc.includes('plyDepth: message.plyDepth'), 'Expected plyDepth forwarding in SPECTATOR_EVAL_UPDATE');
 
     const psCss = fs.readFileSync(psCssPath, 'utf8');
@@ -1627,6 +1627,7 @@ async function runAll() {
       'src/review/js/engine-worker.js',
       'src/review/js/engine-pool.js',
       'src/offscreen/offscreen.js',
+      'src/review/js/game-library.js',
       'src/background/service-worker.js'
     ]);
     assert.ok(ffManifest.content_security_policy?.extension_pages?.includes("'wasm-unsafe-eval'"));
@@ -1686,6 +1687,7 @@ try {
           .split(/\r?\n/);
         assert.ok(entryLines.includes('manifest.json'), `${path.basename(arcPath)} must contain root manifest.json, got: ${entryLines.slice(0, 5)}`);
         assert.ok(entryLines.includes('src/background/service-worker.js'), `${path.basename(arcPath)} missing src/background/service-worker.js`);
+        assert.ok(entryLines.includes('src/review/js/game-library.js'), 'Missing shared game library');
         assert.ok(entryLines.every((n) => !n.includes('\\')), `${path.basename(arcPath)} must not contain backslashes`);
       }
     }
@@ -1768,7 +1770,7 @@ try {
       'Dark board/pieces mode must NOT modify website theme'
     );
 
-    const nightBoardUri = ChessAssets.getNightDarkBoardDataUri();
+    const nightBoardUri = ChessAssets.getNightDarkBoardDataUri({ nightTheme: 'slate' });
     const nightPieceMap = ChessAssets.buildNightDarkPieceUrlMap();
     assert.ok(nightBoardUri.startsWith('data:image/svg+xml') && nightBoardUri.includes('%235d6675') && nightBoardUri.includes('%23272c35'));
     assert.strictEqual(Object.keys(nightPieceMap).length, 12);
@@ -1808,6 +1810,8 @@ try {
     assert.ok(reviewAppSrc.includes('state.retrySolved'), 'Expected double-solve guard in Retry Mistake');
     assert.ok(!puzzlesJsSrc.includes('dragPieceCode'), 'Expected dragPieceCode typo fixed to dragPieceChar');
   });
+
+  await require('./regressions.js')(test);
 
   if (failed > 0) {
     console.error(`\nVerification completed with ${failed} failure(s) (${passed} passed).`);

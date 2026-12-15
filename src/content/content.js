@@ -184,11 +184,11 @@
       return { allowed: false, result: null, reason: 'Invalid game state.' };
     }
 
-    if (state.hasLiveControls === true) {
+    if (state.hasLiveControls === true || state.isUserPlayingExplicit === true) {
       return {
         allowed: false,
         result: null,
-        reason: 'Live game controls (Resign/Abort/Draw) are active.'
+        reason: 'Active player or live game controls detected.'
       };
     }
 
@@ -208,25 +208,18 @@
       normalizedResult === '0-1' ||
       normalizedResult === '1/2-1/2';
 
-    const hasFinishedSignal =
-      Boolean(state.hasGameOverModal) ||
-      Boolean(state.hasGameReviewCta) ||
-      Boolean(state.mainWorldGameOver) ||
-      Boolean(state.callbackGameOver) ||
-      Boolean(state.isAnalysisUrl) ||
-      hasTerminalResult;
-
-    if (!hasFinishedSignal) {
+    // Modals and review links are hints only. Never infer a winner from them.
+    if (!hasTerminalResult) {
       return {
         allowed: false,
         result: null,
-        reason: 'No finished game state detected.'
+        reason: 'Waiting for a confirmed game result.'
       };
     }
 
     return {
       allowed: true,
-      result: hasTerminalResult ? normalizedResult : '1-0',
+      result: normalizedResult,
       reason: 'Game finished.'
     };
   }
@@ -778,7 +771,7 @@
     const type = gameRef.type === 'pgn' ? 'live' : (gameRef.type || 'live');
     const cacheKey = `${type}:${gameRef.id}`;
     const existing = callbackGameCache.get(cacheKey);
-    if (existing && (existing.isFinished || Date.now() - existing.fetchedAt < 2500)) {
+    if (existing && (existing.result || Date.now() - existing.fetchedAt < 2500)) {
       return existing;
     }
 
@@ -836,7 +829,10 @@
         if (data.game && typeof data.game === 'object') {
           const g = data.game;
           const headers = g.pgnHeaders && typeof g.pgnHeaders === 'object' ? g.pgnHeaders : {};
-          const rawRes = headers.Result ? String(headers.Result).trim() : null;
+          const pgnResult = typeof g.pgn === 'string'
+            ? (g.pgn.match(/\[Result\s+"([^"]+)"\]/i) || g.pgn.match(/(1-0|0-1|1\/2-1\/2|\u00bd-\u00bd)\s*$/))?.[1]
+            : null;
+          const rawRes = String(headers.Result || pgnResult || '').trim();
           const normRes =
             rawRes === '½-½' || rawRes === '0.5-0.5'
               ? '1/2-1/2'
@@ -951,13 +947,13 @@
     );
     for (const el of resultCandidates) {
       const text = (el.textContent || '').trim();
-      const match = text.match(/\b(1-0|0-1|1\/2-1\/2|½-½)\b/);
+      const match = text.match(/(?:^|[^\d/])(1-0|0-1|1\/2-1\/2|\u00bd-\u00bd)(?![\d/])/);
       if (match) {
         return match[1] === '½-½' ? '1/2-1/2' : match[1];
       }
       if (/white won/i.test(text)) return '1-0';
       if (/black won/i.test(text)) return '0-1';
-      if (/draw|stalemate|repetition|agreement|insufficient/i.test(text)) return '1/2-1/2';
+      if (/\b(drawn|stalemate|threefold repetition|draw by agreement|insufficient material)\b|^draw$/i.test(text)) return '1/2-1/2';
     }
 
     const moveList = document.querySelector('wc-simple-move-list, .move-list, .vertical-move-list');
@@ -991,6 +987,7 @@
 
     return {
       hasLiveControls,
+      isUserPlayingExplicit: latestMainWorldState?.isUserPlayingExplicit === true,
       hasGameOverModal,
       hasGameReviewCta,
       mainWorldGameOver: Boolean(latestMainWorldState?.isGameOver),
@@ -1246,6 +1243,13 @@
 
   function ensureTerminalResultInPgn(rawPgn, verifiedResult) {
     let pgn = rawPgn.trim();
+    const header = pgn.match(/\[Result\s+"([^"]+)"\]/i)?.[1];
+    const tail = pgn.match(/(?:^|\s)(1-0|0-1|1\/2-1\/2|\u00bd-\u00bd)\s*$/)?.[1];
+    const normalize = (token) => token === '\u00bd-\u00bd' ? '1/2-1/2' : token;
+    if (!TERMINAL_RESULT_REGEX.test(verifiedResult) ||
+        [header, tail].some((token) => TERMINAL_RESULT_REGEX.test(token) && normalize(token) !== normalize(verifiedResult))) {
+      return '';
+    }
     if (/\[Result\s+"(\*|[^"]*)"\]/i.test(pgn)) {
       pgn = pgn.replace(/\[Result\s+"(\*|[^"]*)"\]/i, `[Result "${verifiedResult}"]`);
     } else {
@@ -1257,6 +1261,16 @@
       pgn = `${pgn} ${verifiedResult}`;
     }
     return pgn;
+  }
+
+  function resolveUserColor(username, players) {
+    const clean = (s) => String(s || '').trim().toLowerCase();
+    const me = clean(username);
+    if (!me || ['white', 'black', 'opponent', '?'].includes(me)) return null;
+    const white = clean(players?.white?.username);
+    const black = clean(players?.black?.username);
+    if (white === black) return null;
+    return me === white ? 'w' : me === black ? 'b' : null;
   }
 
   function collectFinishedGamePayload() {
@@ -1279,16 +1293,18 @@
 
     const cb = getCachedCallbackGame();
     const players = extractPlayerMetadata(theme.isFlipped);
-    const result = gate.result || cb?.result || '1-0';
+    const result = gate.result;
     const extraHeaders = latestMainWorldState?.headers || cb?.headers || null;
     const startFen = extraHeaders?.FEN || undefined;
 
+    if (extraHeaders?.White && extraHeaders.White !== '?') players.white.username = extraHeaders.White;
+    if (extraHeaders?.Black && extraHeaders.Black !== '?') players.black.username = extraHeaders.Black;
     const moveTimestamps = cb?.moveTimestamps || null;
     let pgn = '';
-    if (latestMainWorldState?.pgn && /\d+\.\s*\S+/.test(latestMainWorldState.pgn)) {
-      pgn = ensureTerminalResultInPgn(latestMainWorldState.pgn, result);
-    } else if (cb?.pgn && /\d+\.\s*\S+/.test(cb.pgn)) {
-      pgn = ensureTerminalResultInPgn(cb.pgn, result);
+    const rawPgn = [latestMainWorldState?.pgn, cb?.pgn].find((s) => s && /\d+\.\s*\S+/.test(s));
+    if (rawPgn) {
+      pgn = ensureTerminalResultInPgn(rawPgn, result);
+      if (!pgn) return { ok: false, theme, error: 'Waiting for consistent game results.' };
     } else if (latestMainWorldState?.tcn) {
       const tcnMoves = decodeTCNToSanMoves(latestMainWorldState.tcn, startFen);
       if (tcnMoves.length > 0) {
@@ -1321,8 +1337,15 @@
       }
     }
 
+    if (!pgn) return { ok: false, theme, error: 'Waiting for consistent game results.' };
     const gameRef = detectChessComGameRef();
     const refKey = gameRef ? `${gameRef.type}:${gameRef.id}` : window.location.pathname;
+    // Keep ownership independent of which way the board is facing.
+    for (const [key, side] of [['White', 'white'], ['Black', 'black']]) {
+      const name = pgn.match(new RegExp('\\[' + key + '\\s+"([^"]+)"\\]', 'i'))?.[1] || extraHeaders?.[key];
+      if (name && name !== '?') players[side].username = name;
+    }
+    const userColor = resolveUserColor(detectLoggedInUserFallback(), players);
     const gameSignature = `${refKey}|${result}|${pgn.length}|${pgn.slice(-48)}`;
 
     return {
@@ -1334,6 +1357,7 @@
         pgn,
         players,
         theme,
+        userColor,
         orientation: theme.isFlipped ? 'black' : 'white',
         sourceUrl: window.location.href,
         gameSignature
@@ -2222,6 +2246,27 @@
     spectatorSwingTimer = setTimeout(() => removeSpectatorSwingAlert(), 6500);
   }
 
+  function isConsecutivePosition(before, after) {
+    if (!ChessLib?.ChessGame || !before || !after) return false;
+    const a = before.trim().split(/\s+/);
+    const b = after.trim().split(/\s+/);
+    if (a.length !== 6 || b.length !== 6 || a[1] === b[1]) return false;
+    if (Number(b[5]) !== Number(a[5]) + (a[1] === 'b' ? 1 : 0)) return false;
+    // Confirm legal adjacency even when the viewer jumps between variations.
+    try {
+      const game = new ChessLib.ChessGame(before);
+      const target = new ChessLib.ChessGame(after);
+      for (const move of game.legalMoves()) {
+        if (target.board[move.from] || !target.board[move.to]) continue;
+        const next = new ChessLib.ChessGame(before).move(move.uci)?.fenAfter?.split(' ');
+        // Sites can omit a non-capturable en passant square.
+        if (next && next[0] === b[0] && next[1] === b[1] && next[2] === b[2] &&
+            (next[3] === b[3] || b[3] === '-') && next[4] === b[4]) return true;
+      }
+    } catch {}
+    return false;
+  }
+
   function evaluateSpectatorSwing(evalData, boardEl) {
     if (!evalData || !evalData.fen) return;
     if (!(evalData.done === true || (evalData.plyDepth || 0) >= 12)) return;
@@ -2236,8 +2281,7 @@
 
     if (prevSpectatorSettledEval && prevSpectatorSettledEval.fen !== evalData.fen) {
       const prevTurn = (prevSpectatorSettledEval.fen.split(' ')[1] || 'w').toLowerCase();
-      // Only compare consecutive plies (opposite sides to move)
-      if (prevTurn !== curTurn) {
+      if (prevTurn !== curTurn && isConsecutivePosition(prevSpectatorSettledEval.fen, evalData.fen)) {
         const moverWasWhite = prevTurn === 'w';
         const prevCp = toEvalCp(prevSpectatorSettledEval);
         // Drop from the mover's perspective in pawns
@@ -2705,6 +2749,7 @@
       hasBoard: Boolean(boardEl),
       fen,
       hasLivePlayerControls: pageState.hasLiveControls,
+      isUserPlayingExplicit: pageState.isUserPlayingExplicit,
       isGameOver,
       moveCount,
       gameMode: latestMainWorldState?.gameMode || null,
@@ -3178,20 +3223,20 @@
 
     if (!isFlipped) {
       els.fillTop.style.height = `${blackPct}%`;
-      els.fillTop.style.background = '#403d39';
-      els.fillBottom.style.background = '#ffffff';
+      els.fillTop.style.background = 'var(--clgr-eval-black, #403d39)';
+      els.fillBottom.style.background = 'var(--clgr-eval-white, #ffffff)';
       els.scoreTop.textContent = !whiteLeading ? label : '';
       els.scoreBottom.textContent = whiteLeading ? label : '';
-      els.scoreTop.style.color = '#ffffff';
-      els.scoreBottom.style.color = '#403d39';
+      els.scoreTop.style.color = 'var(--clgr-eval-white, #ffffff)';
+      els.scoreBottom.style.color = 'var(--clgr-eval-black, #403d39)';
     } else {
       els.fillTop.style.height = `${whitePct}%`;
-      els.fillTop.style.background = '#ffffff';
-      els.fillBottom.style.background = '#403d39';
+      els.fillTop.style.background = 'var(--clgr-eval-white, #ffffff)';
+      els.fillBottom.style.background = 'var(--clgr-eval-black, #403d39)';
       els.scoreTop.textContent = whiteLeading ? label : '';
       els.scoreBottom.textContent = !whiteLeading ? label : '';
-      els.scoreTop.style.color = '#403d39';
-      els.scoreBottom.style.color = '#ffffff';
+      els.scoreTop.style.color = 'var(--clgr-eval-black, #403d39)';
+      els.scoreBottom.style.color = 'var(--clgr-eval-white, #ffffff)';
     }
 
     const isUnlimited = liveFeatureSettings.evalBarDepth === 'infinite';
@@ -3635,69 +3680,29 @@
     }
   }
 
-  function buildNightDarkBoardDataUri() {
-    let rects =
-      '<defs>' +
-      '<linearGradient id="dl" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#5d6675"/><stop offset="100%" stop-color="#4e5664"/></linearGradient>' +
-      '<linearGradient id="dd" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#313742"/><stop offset="100%" stop-color="#272c35"/></linearGradient>' +
-      '</defs>' +
-      '<rect width="800" height="800" fill="url(#dd)"/>';
-    for (let r = 0; r < 8; r++) {
-      for (let c = 0; c < 8; c++) {
-        if ((r + c) % 2 === 0) {
-          rects += `<rect x="${c * 100}" y="${r * 100}" width="100" height="100" fill="url(#dl)"/>`;
-        }
-      }
-    }
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800">${rects}</svg>`;
-    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-  }
-
-  function buildNightDarkPieceDataUri(code) {
-    const isWhite = code[0] === 'w';
-    const t = code[1];
-    const gradId = isWhite ? 'wg' : 'bg';
-    const defs = isWhite
-      ? `<defs><linearGradient id="${gradId}" x1="0.15" y1="0.05" x2="0.85" y2="0.95"><stop offset="0%" stop-color="#e2e7f0"/><stop offset="55%" stop-color="#c6cedb"/><stop offset="100%" stop-color="#9fa9ba"/></linearGradient></defs>`
-      : `<defs><linearGradient id="${gradId}" x1="0.15" y1="0.05" x2="0.85" y2="0.95"><stop offset="0%" stop-color="#2e3440"/><stop offset="55%" stop-color="#1c2028"/><stop offset="100%" stop-color="#11141a"/></linearGradient></defs>`;
-    const fill = `url(#${gradId})`;
-    const stroke = isWhite ? '#151921' : '#8592a8';
-    const inner = isWhite ? '#2c3340' : '#96a3ba';
-    const shapes = {
-      p: `<path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z" fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round"/>`,
-      r: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 39h27v-3H9v3zM12 36v-4h21v4H12zM11 14V9h4v2h5V9h5v2h5V9h4v5"/><path d="M34 14l-3 3H14l-3-3"/><path d="M31 17v12.5H14V17"/><path d="M31 29.5l1.5 2.5h-20l1.5-2.5"/><path d="M11 14h23" fill="none"/><path d="M14 17.5h17M14 29h17" stroke="${inner}" stroke-width="1.2" opacity="${isWhite ? '0.45' : '0.8'}"/></g>`,
-      n: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21"/><path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.042-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4.003 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.994-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.992 2.5-3c1 0 1 3 1 3"/><circle cx="15" cy="15.5" r="1.25" fill="${inner}" stroke="none"/><path d="M9.5 25.5a0.5 0.5 0 1 1-1 0 .5.5 0 1 1 1 0z" fill="${inner}" stroke="none"/><path d="M24 11.5c6.5 2 10.5 9 10.5 24.5" fill="none" stroke="${inner}" stroke-width="1.3" opacity="${isWhite ? '0.35' : '0.65'}"/></g>`,
-      b: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.354.49-2.323.47-3-.5 1.354-1.94 3-2 3-2z"/><path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/><circle cx="22.5" cy="8" r="2.5"/><path d="M17.5 26h10M15 30h15M22.5 15.5v5M20 18h5" stroke="${inner}" stroke-width="1.5"/></g>`,
-      q: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="14" cy="9" r="2.5"/><circle cx="22.5" cy="8" r="2.5"/><circle cx="31" cy="9" r="2.5"/><circle cx="39" cy="12" r="2.5"/><path d="M9 26c8.5-1.5 21-1.5 27 0l2.5-12.5L31 25l-.3-14.1-5.2 13.6-3-14.5-3 14.5-5.2-13.6L14 25 6.5 13.5 9 26z"/><path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z"/><path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none" stroke="${inner}" stroke-width="1.3"/></g>`,
-      k: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22.5 11.63V6M20 8h5" stroke="${stroke}" stroke-width="2.1"/><path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5"/><path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z"/><path d="M11.5 30c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0" fill="none" stroke="${inner}" stroke-width="1.35"/></g>`
-    };
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45">${defs}${shapes[t] || ''}</svg>`;
-    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-  }
-
-  /**
-   * Builds CSS that replaces ONLY the chessboard and chess pieces with a refined
-   * low-glare midnight-slate dark board (#5d6675 / #272c35) and shaded pieces —
-   * leaving Chess.com's website theme completely untouched.
-   */
-  function buildChessComNightModeCss() {
-    const boardUri = buildNightDarkBoardDataUri();
+  const Night = globalThis.CLGRNight || require('../night.js');
+  function buildChessComNightModeCss(settings = {}) {
+    const boardUri = Night.board(settings);
+    const colors = Night.palette(settings);
+    const sprites = Night.pieces(settings);
     const pieceVarLines = [];
     const pieceClassLines = [];
-    for (const code of PIECE_CODES) {
-      const uri = buildNightDarkPieceDataUri(code);
+    for (const code of settings.nightKeepPieces ? [] : PIECE_CODES) {
+      const uri = sprites[code[0] === 'w' ? code[1].toUpperCase() : code[1]];
       pieceVarLines.push(`        --theme-piece-set-${code}: url("${uri}") !important;`);
       pieceClassLines.push(
-        `      html[data-clgr-night="true"] .piece.${code}, html[data-clgr-night="true"] .promotion-piece.${code} { background-image: url("${uri}") !important; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.42)); }`
+        `      html[data-clgr-night="true"] .piece.${code}, html[data-clgr-night="true"] .promotion-piece.${code} { background-image: url("${uri}") !important; background-size: 100% 100% !important; background-repeat: no-repeat !important; image-rendering: auto !important; }`
       );
     }
 
     return `
       html[data-clgr-night="true"] {
         --theme-board-style-image: url("${boardUri}") !important;
-        --theme-board-style-coordinate-color-light: #242932 !important;
-        --theme-board-style-coordinate-color-dark: #9aa5b8 !important;
-        --theme-board-style-highlight-color: rgba(232, 184, 75, 0.34) !important;
+        --clgr-eval-white: ${colors.rim};
+        --clgr-eval-black: ${colors.ink};
+        --theme-board-style-coordinate-color-light: ${colors.coordLight} !important;
+        --theme-board-style-coordinate-color-dark: ${colors.coordDark} !important;
+        --theme-board-style-highlight-color: ${colors.highlight} !important;
 ${pieceVarLines.join('\n')}
       }
       html[data-clgr-night="true"] wc-chess-board,
@@ -3709,10 +3714,10 @@ ${pieceVarLines.join('\n')}
         box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
       }
       html[data-clgr-night="true"] .coordinate-light {
-        fill: #242932 !important;
+        fill: ${colors.coordLight} !important;
       }
       html[data-clgr-night="true"] .coordinate-dark {
-        fill: #9aa5b8 !important;
+        fill: ${colors.coordDark} !important;
       }
 ${pieceClassLines.join('\n')}
     `;
@@ -3734,12 +3739,14 @@ ${pieceClassLines.join('\n')}
       return;
     }
     rootEl.setAttribute('data-clgr-night', 'true');
-    if (!nightModeStyleEl || !nightModeStyleEl.isConnected) {
+    const key = JSON.stringify(Night.options(liveFeatureSettings));
+    if (!nightModeStyleEl?.isConnected || nightModeStyleEl.dataset.design !== key) {
       nightModeStyleEl?.remove();
       const style = document.createElement('style');
       style.id = 'clgr-night-mode-style';
       style.setAttribute('data-clgr-ui', 'true');
-      style.textContent = buildChessComNightModeCss();
+      style.dataset.design = key;
+      style.textContent = buildChessComNightModeCss(liveFeatureSettings);
       (document.head || rootEl).appendChild(style);
       nightModeStyleEl = style;
     }
@@ -3939,7 +3946,7 @@ ${pieceClassLines.join('\n')}
         liveFeatureSettings.spectatorEvalBar = s.spectatorEvalBar !== false;
         liveFeatureSettings.spectatorShowBestMove = s.spectatorShowBestMove !== false;
         liveFeatureSettings.autoWatchGames = s.autoWatchGames === true;
-        liveFeatureSettings.nightDarkMode = s.nightDarkMode === true;
+        Object.assign(liveFeatureSettings, Night.options(s));
         liveFeatureSettings.puzzlesEnabled = s.puzzlesEnabled !== false;
         liveFeatureSettings.analysisEnabled = s.analysisEnabled !== false;
         liveFeatureSettings.spectatorExplainMove = s.spectatorExplainMove !== false;
@@ -3961,7 +3968,7 @@ ${pieceClassLines.join('\n')}
       liveFeatureSettings.spectatorEvalBar = next.spectatorEvalBar !== false;
       liveFeatureSettings.spectatorShowBestMove = next.spectatorShowBestMove !== false;
       liveFeatureSettings.autoWatchGames = next.autoWatchGames === true;
-      liveFeatureSettings.nightDarkMode = next.nightDarkMode === true;
+      Object.assign(liveFeatureSettings, Night.options(next));
       liveFeatureSettings.puzzlesEnabled = next.puzzlesEnabled !== false;
       liveFeatureSettings.analysisEnabled = next.analysisEnabled !== false;
       liveFeatureSettings.spectatorExplainMove = next.spectatorExplainMove !== false;
@@ -4017,6 +4024,7 @@ ${pieceClassLines.join('\n')}
         const prevUser = latestMainWorldState?.loggedInUser;
         const prevReadOnly = latestMainWorldState?.isReadOnly;
         const prevMode = latestMainWorldState?.gameMode;
+        const prevPlaying = latestMainWorldState?.isUserPlayingExplicit;
         latestMainWorldState = detail;
 
         if (
@@ -4025,6 +4033,7 @@ ${pieceClassLines.join('\n')}
           detail.loggedInUser !== prevUser ||
           detail.isReadOnly !== prevReadOnly ||
           detail.gameMode !== prevMode ||
+          detail.isUserPlayingExplicit !== prevPlaying ||
           detail.isGameOver !== prevOver
         ) {
           syncSpectatorEvalBar();
@@ -4150,8 +4159,9 @@ ${pieceClassLines.join('\n')}
       if (String(ev.key || '').toLowerCase() !== 'd') return;
       const originTarget = (typeof ev.composedPath === 'function' ? ev.composedPath()[0] : null) || ev.target;
       const tag = String(originTarget?.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || originTarget?.isContentEditable) return;
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || originTarget?.isContentEditable) return;
       ev.preventDefault();
+      if (ev.repeat) return;
       const nextVal = liveFeatureSettings.nightDarkMode !== true;
       liveFeatureSettings.nightDarkMode = nextVal;
       syncNightDarkMode();
@@ -4206,6 +4216,8 @@ ${pieceClassLines.join('\n')}
       decodeTCNToSanMoves,
       parseThemeCssVariables,
       validateGameIsFinished,
+      resolveUserColor,
+      isConsecutivePosition,
       validateSpectatorEvalAllowed,
       cleanSanFromMoveNode,
       extractExactChessComTheme,

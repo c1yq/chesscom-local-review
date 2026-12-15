@@ -1209,7 +1209,28 @@
     return puzzles;
   }
 
+  // A PGN clock shows the time AFTER a move (including any increment).
+  // Use that player's previous reading to measure pressure before the decision.
+  function clockPressure(moves, limit = 30) {
+    const rows = { w: { timed: 0, low: 0, errors: [] }, b: { timed: 0, low: 0, errors: [] } };
+    const previous = {};
+    for (const move of moves) {
+      const row = rows[move.color];
+      const seconds = previous[move.color];
+      previous[move.color] = move.clockSeconds;
+      if (!Number.isFinite(seconds) || seconds < 0) continue;
+      row.timed++;
+      if (seconds > limit) continue;
+      row.low++;
+      if (['mistake', 'miss', 'blunder'].includes(move.classification?.key)) {
+        row.errors.push({ move, seconds });
+      }
+    }
+    return rows;
+  }
+
   return {
+    clockPressure,
     CLASSIFICATIONS,
     probeMastersBookHorizon,
     evalToWhiteExpectedPoints,

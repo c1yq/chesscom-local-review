@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Analysis - Chess.com</title>
   <link rel="stylesheet" href="review.css" />
+  <link rel="stylesheet" href="../night.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -331,6 +332,19 @@
                 </div>
                 <div id="eval-graph-tooltip" class="eval-graph-tooltip hidden"></div>
               </div>
+
+              <details id="clock-report" class="clock-report hidden">
+                <summary>Time pressure <span id="clock-summary"></span></summary>
+                <div class="clock-options">
+                  <label for="clock-threshold">Time at start of move</label>
+                  <select id="clock-threshold" class="select-input">
+                    <option value="10">10s or less</option>
+                    <option value="30" selected>30s or less</option>
+                    <option value="60">60s or less</option>
+                  </select>
+                </div>
+                <div id="clock-rows"></div>
+              </details>
 
               <!-- 1:1 Chess.com 3-Column Game Overview Table (game-overview-component) -->
               <div id="game-overview-results-card" class="game-overview-component hidden">
@@ -777,9 +791,10 @@
           <div class="settings-section-title">APPEARANCE, AUDIO &amp; LAUNCH</div>
 
           <div class="settings-form-row">
-            <label class="settings-row-label" for="setting-night-mode">Dark Board &amp; Pieces (Night)</label>
+            <label class="settings-row-label" for="setting-night-mode">Night board</label>
             <input id="setting-night-mode" type="checkbox" class="settings-checkbox" />
           </div>
+          <div class="night-editor" id="review-night-editor"></div>
 
           <div class="settings-form-row">
             <label class="settings-row-label" for="setting-play-sounds">Play Move Sounds</label>
@@ -885,6 +900,8 @@
     </div>
   </div>
 
+  <script src="../night.js"></script>
+  <script src="../night-editor.js"></script>
   <script src="js/chess.js"></script>
   <script src="js/pieces.js"></script>
   <script src="js/sounds.js"></script>
@@ -893,6 +910,7 @@
   <script src="js/engine-worker.js"></script>
   <script src="js/engine-pool.js"></script>
   <script src="js/analyzer.js"></script>
+  <script src="js/game-library.js"></script>
   <script src="js/review-app.js"></script>
 </body>
 </html>

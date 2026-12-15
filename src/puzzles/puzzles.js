@@ -154,6 +154,12 @@
     return null;
   }
 
+  // Callbacks can arrive seconds late in background tabs. Measure elapsed
+  // time against the original deadline, including before accepting a move.
+  function rushSecondsRemaining(deadline, now) {
+    return Math.max(0, Math.ceil((deadline - now) / 1000));
+  }
+
   /* -------------------- Browser UI Controller -------------------- */
 
   if (typeof document !== 'undefined' && ChessAssets && ChessSounds) {
@@ -165,7 +171,6 @@
       buildPieceUrlMapForSet,
       getPieceSvg,
       getPieceHtml,
-      NIGHT_DARK_BOARD_COLORS,
       getNightDarkBoardDataUri,
       buildNightDarkPieceUrlMap,
       getFigurineSvg,
@@ -188,6 +193,7 @@
       rushStrikes: 0,
       rushSecondsLeft: 180,
       rushTimer: null,
+      rushDeadline: null,
       rushBests: { '3m': 0, '5m': 0, survival: 0 },
 
       userRating: 1200,
@@ -236,7 +242,7 @@
       activePieceUrls: buildPieceUrlMapForSet('neo'),
       playSounds: true,
 
-      liveApiBusy: false,
+      liveApiSession: null,
       liveApiCooldownUntil: 0
     };
 
@@ -380,14 +386,16 @@
       if (soundBtn) soundBtn.style.opacity = state.playSounds !== false ? '1' : '0.4';
 
       const useNightBoard = state.nightDarkMode === true;
-      if (useNightBoard) {
-        state.activePieceUrls = buildNightDarkPieceUrlMap();
+      const colors = window.CLGRNight.apply(document.documentElement, state);
+      state.syncedPieceUrls = state.activePieceUrls;
+      if (useNightBoard && !state.nightKeepPieces) {
+        state.activePieceUrls = buildNightDarkPieceUrlMap(state);
       }
 
       const rootStyle = document.documentElement.style;
-      rootStyle.setProperty('--sq-light', useNightBoard ? NIGHT_DARK_BOARD_COLORS.light : (themeObj.coordLightColor || preset.light));
-      rootStyle.setProperty('--sq-dark', useNightBoard ? NIGHT_DARK_BOARD_COLORS.dark : (themeObj.coordDarkColor || preset.dark));
-      let hl = useNightBoard ? NIGHT_DARK_BOARD_COLORS.highlight : (themeObj.highlightColor || preset.highlight || 'rgba(255, 255, 51, 0.5)');
+      rootStyle.setProperty('--sq-light', useNightBoard ? colors.light : (themeObj.coordLightColor || preset.light));
+      rootStyle.setProperty('--sq-dark', useNightBoard ? colors.dark : (themeObj.coordDarkColor || preset.dark));
+      let hl = useNightBoard ? colors.highlight : (themeObj.highlightColor || preset.highlight || 'rgba(255, 255, 51, 0.5)');
       if (/^#[0-9a-f]{6}$/i.test(hl)) {
         const r = parseInt(hl.slice(1, 3), 16);
         const g = parseInt(hl.slice(3, 5), 16);
@@ -396,7 +404,7 @@
       }
       rootStyle.setProperty('--sq-highlight', hl);
 
-      const effectiveBoardImg = useNightBoard ? getNightDarkBoardDataUri() : state.activeBoardImageUrl;
+      const effectiveBoardImg = useNightBoard ? getNightDarkBoardDataUri(state) : state.activeBoardImageUrl;
       if (effectiveBoardImg) {
         rootStyle.setProperty('--board-bg-image', `url("${effectiveBoardImg}")`);
         els.board.classList.add('has-board-image');
@@ -445,7 +453,7 @@
           boardTheme: state.activeTheme,
           boardImageUrl: state.activeBoardImageUrl,
           pieceSet: state.activePieceSet,
-          pieceUrls: state.activePieceUrls,
+          pieceUrls: state.syncedPieceUrls,
           soundTheme: newSound
         };
         applySyncedTheme(nextTheme);
@@ -465,7 +473,7 @@
             boardTheme: k,
             boardImageUrl: def.boardImageUrl,
             pieceSet: state.activePieceSet,
-            pieceUrls: state.activePieceUrls,
+            pieceUrls: state.syncedPieceUrls,
             soundTheme: state.activeSoundTheme
           };
           applySyncedTheme(nextTheme);
@@ -1048,6 +1056,7 @@
       const sid = ++state.puzzleSessionId;
       clearUserDrawings();
       els.promoOverlay.classList.add('hidden');
+      state.retryPosition = null;
       state.currentPuzzle = puzzle;
       state.currentFen = puzzle.fen;
       state.puzzleStartFenAfterSetup = null;
@@ -1089,6 +1098,8 @@
       els.turnDot.className = `turn-dot ${state.solverColor === 'w' ? 'white' : 'black'}`;
       els.turnLabel.textContent = state.solverColor === 'w' ? 'White to Move' : 'Black to Move';
 
+      els.btnNextPuzzle.classList.remove('hidden');
+      els.btnPostBestMove?.classList.remove('hidden');
       els.solvingControls.classList.remove('hidden');
       els.btnRetry.classList.add('hidden');
       els.postSolveControls.classList.add('hidden');
@@ -1145,6 +1156,7 @@
     }
 
     function submitUserUciMove(playedUci) {
+      if (state.mode === 'rush' && (!state.rushActive || rushExpired())) return;
       if (!state.currentPuzzle || state.status !== 'solving') return;
       const expectedUci = state.currentPuzzle.moves[state.moveIndex];
       const fenBefore = state.currentFen;
@@ -1161,7 +1173,8 @@
       queueMoveSlideAnimation(mv, false);
 
       if (!check.solvedStep) {
-        // Wrong move!
+        // Save the current step, including the opponent's last highlight.
+        const retry = { fen: fenBefore, highlight: lastHighlightSquares };
         state.currentFen = mv.fenAfter;
         lastHighlightSquares = { from: mv.from, to: mv.to };
         feedbackOverlay = { sq: mv.to, ok: false };
@@ -1187,17 +1200,13 @@
         }
 
         state.status = 'wrong';
+        state.retryPosition = retry;
         els.btnRetry.classList.remove('hidden');
         updateStatsHeader(ratingDelta);
         setBanner('wrong', '✕', `${mv.san} is not the best move`, 'Click Retry to try again, or Hint for a clue.');
         renderBoard();
-        const sidSnap = state.puzzleSessionId;
-        // Snap piece back after 700ms so user can immediately retry cleanly!
         setTimeout(() => {
-          if (state.puzzleSessionId !== sidSnap) return;
-          if (state.status === 'wrong' && state.currentFen === mv.fenAfter) {
-            retryFromMistake(fenBefore);
-          }
+          if (state.retryPosition === retry) retryFromMistake();
         }, 700);
         return;
       }
@@ -1262,8 +1271,11 @@
       }, 380);
     }
 
-    function retryFromMistake(fenBefore) {
-      state.currentFen = fenBefore;
+    function retryFromMistake() {
+      if (state.status !== 'wrong' || !state.retryPosition) return;
+      state.currentFen = state.retryPosition.fen;
+      lastHighlightSquares = state.retryPosition.highlight;
+      state.retryPosition = null;
       state.status = 'solving';
       feedbackOverlay = null;
       els.btnRetry.classList.add('hidden');
@@ -1272,6 +1284,7 @@
     }
 
     function completeCurrentPuzzle(solvedByUser) {
+      if (state.mode === 'rush' && (!state.rushActive || rushExpired())) return;
       state.status = 'solved';
       state.reviewHistoryIdx = Math.max(0, state.playedSanHistory.length - 1);
       const puz = state.currentPuzzle;
@@ -1379,7 +1392,7 @@
     }
 
     function playOutSolution() {
-      if (!state.currentPuzzle || state.status === 'solved') return;
+      if (!state.currentPuzzle || state.status !== 'solving') return;
       const sid = ++state.puzzleSessionId;
       state.hadMistakeOnCurrent = true;
       state.streak = 0;
@@ -1439,6 +1452,18 @@
       els.bestRushSurvival.textContent = `Best: ${state.rushBests.survival || 0}`;
     }
 
+    function rushExpired() {
+      if (!state.rushActive || state.rushDeadline === null) return false;
+      const left = rushSecondsRemaining(state.rushDeadline, performance.now());
+      if (left !== state.rushSecondsLeft) {
+        state.rushSecondsLeft = left;
+        updateRushHud();
+      }
+      if (left > 0) return false;
+      finishPuzzleRush('Time is up!');
+      return true;
+    }
+
     function startPuzzleRush() {
       stopPuzzleRush(false);
       state.rushActive = true;
@@ -1450,13 +1475,8 @@
       updateRushHud();
 
       if (state.rushVariant !== 'survival') {
-        state.rushTimer = setInterval(() => {
-          state.rushSecondsLeft = Math.max(0, state.rushSecondsLeft - 1);
-          updateRushHud();
-          if (state.rushSecondsLeft <= 0) {
-            finishPuzzleRush('Time is up!');
-          }
-        }, 1000);
+        state.rushDeadline = performance.now() + state.rushSecondsLeft * 1000;
+        state.rushTimer = setInterval(rushExpired, 250);
       }
 
       loadPuzzleObject(pickNextLocalPuzzle());
@@ -1484,6 +1504,7 @@
         state.rushTimer = null;
       }
       state.rushActive = false;
+      state.rushDeadline = null;
       els.rushHud.classList.add('hidden');
       if (showConfig && state.mode === 'rush') {
         els.panelRushConfig.classList.remove('hidden');
@@ -1499,6 +1520,15 @@
         savePuzzleProgress();
       }
       stopPuzzleRush(true);
+      state.status = 'finished';
+      state.selectedSq = null;
+      state.legalTargets = [];
+      state.hintLevel = 0;
+      state.pendingSlideAnim = null;
+      els.promoOverlay.classList.add('hidden');
+      clearDragGhost();
+      state.dragFromSq = null;
+      renderBoard();
       updateRushHud();
       soundManager.play('game-end');
       setBanner(
@@ -1508,13 +1538,17 @@
         'Select a Rush mode below to play again!'
       );
       els.solvingControls.classList.add('hidden');
+      // The Rush panel already provides the restart button. Keep analysis
+      // available, but don't offer a next puzzle or hints after time expires.
+      els.btnNextPuzzle.classList.add('hidden');
+      els.btnPostBestMove?.classList.add('hidden');
       els.postSolveControls.classList.remove('hidden');
     }
 
     /* -------------------- Live Lichess Public API Fetching -------------------- */
 
     async function fetchLiveLichessPuzzle(endpoint) {
-      if (state.liveApiBusy) return;
+      if (state.liveApiSession === state.puzzleSessionId) return;
       const now = Date.now();
       if (now < state.liveApiCooldownUntil) {
         const waitSec = Math.ceil((state.liveApiCooldownUntil - now) / 1000);
@@ -1523,7 +1557,7 @@
         return;
       }
 
-      state.liveApiBusy = true;
+      state.liveApiSession = state.puzzleSessionId;
       const reqMode = state.mode;
       const reqSessionId = state.puzzleSessionId;
       els.liveApiNote.textContent = `Fetching live puzzle from lichess.org/api/puzzle/${endpoint}...`;
@@ -1552,7 +1586,7 @@
         els.liveApiNote.textContent = `Offline / API fallback (${err.message}) — loaded verified local CC0 puzzle.`;
         loadPuzzleObject(pickNextLocalPuzzle());
       } finally {
-        state.liveApiBusy = false;
+        if (state.liveApiSession === reqSessionId) state.liveApiSession = null;
       }
     }
 
@@ -1562,6 +1596,16 @@
       state.puzzleSessionId++;
       if (state.rushActive) stopPuzzleRush(false);
       state.mode = newMode;
+      state.status = 'idle';
+      state.selectedSq = null;
+      state.legalTargets = [];
+      state.hintLevel = 0;
+      els.postSolveStepper?.classList.add('hidden');
+      if (state.currentFen) renderBoard();
+      state.retryPosition = null;
+      els.promoOverlay.classList.add('hidden');
+      els.solvingControls.classList.add('hidden');
+      els.postSolveControls.classList.add('hidden');
       document.querySelectorAll('.mode-tab').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.mode === newMode);
       });
@@ -1637,7 +1681,21 @@
       if (stored.reviewSettings && stored.reviewSettings.playSounds === false) {
         state.playSounds = false;
       }
-      state.nightDarkMode = stored.reviewSettings?.nightDarkMode === true;
+      Object.assign(state, window.CLGRNight.options(stored.reviewSettings));
+      let editorWrites = Promise.resolve();
+      let pendingNightWrites = 0;
+      state.nightEditor = window.createNightEditor(document.getElementById('puzzle-night-editor'),
+        document.getElementById('puzzle-night'), state, (next) => {
+          Object.assign(state, next);
+          applySyncedTheme(state.lastSyncedThemeObj);
+          renderBoard();
+          pendingNightWrites++;
+          editorWrites = editorWrites.then(async () => {
+            const cur = await storageGet(['reviewSettings']);
+            await storageSet({ reviewSettings: { ...cur.reviewSettings, ...next } });
+          }).catch((err) => console.warn('Could not save board settings', err))
+            .finally(() => { pendingNightWrites--; });
+        });
       if (Array.isArray(stored.myMistakePuzzles)) {
         state.mistakePuzzles = stored.myMistakePuzzles;
       }
@@ -1740,13 +1798,7 @@
       if (els.btnPostBestMove) els.btnPostBestMove.addEventListener('click', showBestMove);
       els.btnHint.addEventListener('click', showHint);
       els.btnSolution.addEventListener('click', playOutSolution);
-      els.btnRetry.addEventListener('click', () => {
-        if (state.status !== 'failed') return;
-        const retryFen = state.moveIndex === 1 ? state.puzzleStartFenAfterSetup : state.currentFen;
-        if (retryFen) {
-          retryFromMistake(retryFen);
-        }
-      });
+      els.btnRetry.addEventListener('click', retryFromMistake);
 
       els.btnNextPuzzle.addEventListener('click', () => {
         if (state.mode === 'daily') fetchLiveLichessPuzzle('next');
@@ -1865,12 +1917,12 @@
           stepSolvedHistoryTo(state.playedSanHistory.length - 1);
         } else if ((e.key === 'Enter' || e.key === ' ' || lower === 'n') && state.status === 'solved') {
           e.preventDefault();
-          els.btnNextPuzzle.click();
+          if (!state.rushActive) els.btnNextPuzzle.click();
         } else if (lower === 'h' && state.status === 'solving') {
           showHint();
         } else if (lower === 'b' || lower === 'v') {
           showBestMove();
-        } else if (lower === 'r' && state.status === 'failed') {
+        } else if (lower === 'r' && state.status === 'wrong') {
           els.btnRetry.click();
         } else if (lower === 's' && state.status === 'solving') {
           playOutSolution();
@@ -1889,10 +1941,11 @@
             applySyncedTheme(changes.lastSyncedTheme.newValue);
             renderBoard();
           }
-          if (changes.reviewSettings?.newValue) {
-            const nextNight = changes.reviewSettings.newValue.nightDarkMode === true;
-            if (state.nightDarkMode !== nextNight) {
-              state.nightDarkMode = nextNight;
+          if (!pendingNightWrites && changes.reviewSettings?.newValue) {
+            const nextNight = window.CLGRNight.options(changes.reviewSettings.newValue);
+            if (Object.keys(nextNight).some((key) => state[key] !== nextNight[key])) {
+              Object.assign(state, nextNight);
+              state.nightEditor.update(state);
               applySyncedTheme(state.lastSyncedThemeObj || { boardTheme: state.activeTheme, pieceSet: state.activePieceSet });
               renderBoard();
             }
@@ -1915,6 +1968,7 @@
 
   return {
     THEME_LABELS,
+    rushSecondsRemaining,
     evaluatePuzzleUserMove,
     getPuzzleBestMoveForStep,
     parseLichessApiPuzzleJson

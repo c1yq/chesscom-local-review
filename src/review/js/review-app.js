@@ -7,6 +7,7 @@
  * - Runs multi-worker Stockfish 19 Lite WASM locally across CPU cores.
  */
 (function () {
+  const { computeReportCacheKey, createGameLibrary, personalSide, personalOutcome } = window.CLGRGameLibrary;
   const { ChessGame, parsePgn, sqToAlgebraic, pieceColor } = window.ChessCore;
   const {
     BOARD_THEMES,
@@ -17,7 +18,6 @@
     getDefaultAvatarSvg,
     getPieceSvg,
     getPieceHtml,
-    NIGHT_DARK_BOARD_COLORS,
     getNightDarkBoardDataUri,
     buildNightDarkPieceUrlMap,
     getFigurineSvg,
@@ -456,15 +456,17 @@
     updateSoundNavButton();
 
     const useNightBoard = state.settings.nightDarkMode === true;
-    if (useNightBoard) {
-      state.activePieceUrls = buildNightDarkPieceUrlMap();
+    const colors = window.CLGRNight.apply(document.documentElement, state.settings);
+    state.syncedPieceUrls = state.activePieceUrls;
+    if (useNightBoard && !state.settings.nightKeepPieces) {
+      state.activePieceUrls = buildNightDarkPieceUrlMap(state.settings);
     }
 
     const rootStyle = document.documentElement.style;
-    rootStyle.setProperty('--sq-light', useNightBoard ? NIGHT_DARK_BOARD_COLORS.light : (themeObj.coordLightColor || preset.light));
-    rootStyle.setProperty('--sq-dark', useNightBoard ? NIGHT_DARK_BOARD_COLORS.dark : (themeObj.coordDarkColor || preset.dark));
+    rootStyle.setProperty('--sq-light', useNightBoard ? colors.light : (themeObj.coordLightColor || preset.light));
+    rootStyle.setProperty('--sq-dark', useNightBoard ? colors.dark : (themeObj.coordDarkColor || preset.dark));
 
-    let hl = useNightBoard ? NIGHT_DARK_BOARD_COLORS.highlight : (themeObj.highlightColor || preset.highlight || 'rgba(255, 255, 51, 0.5)');
+    let hl = useNightBoard ? colors.highlight : (themeObj.highlightColor || preset.highlight || 'rgba(255, 255, 51, 0.5)');
     if (/^#[0-9a-f]{6}$/i.test(hl)) {
       const r = parseInt(hl.slice(1, 3), 16);
       const g = parseInt(hl.slice(3, 5), 16);
@@ -473,14 +475,14 @@
     }
     rootStyle.setProperty('--sq-highlight', hl);
 
-    const effectiveBoardImg = useNightBoard ? getNightDarkBoardDataUri() : boardImg;
+    const effectiveBoardImg = useNightBoard ? getNightDarkBoardDataUri(state.settings) : boardImg;
     if (effectiveBoardImg) {
       rootStyle.setProperty('--board-bg-image', `url("${effectiveBoardImg}")`);
       els.board.classList.add('has-board-image');
       if (!useNightBoard) {
         const probe = new Image();
         probe.onerror = () => {
-          els.board.classList.remove('has-board-image');
+          if (!state.settings.nightDarkMode && state.activeBoardImageUrl === effectiveBoardImg) els.board.classList.remove('has-board-image');
         };
         probe.src = effectiveBoardImg;
       }
@@ -497,7 +499,9 @@
 
     const prettyBoard = BOARD_THEMES[rawSlug]?.name || 'Custom Board';
     const prettyPieces = PIECE_SETS[state.activePieceSet] || 'Custom Pieces';
-    if (els.syncedThemeLabel) {
+    if (els.syncedThemeLabel && useNightBoard) {
+      els.syncedThemeLabel.textContent = colors.name + ' / ' + (state.settings.nightKeepPieces ? prettyPieces : 'Night pieces');
+    } else if (els.syncedThemeLabel) {
       els.syncedThemeLabel.textContent = `${prettyBoard} · ${prettyPieces}`;
     }
 
@@ -556,7 +560,7 @@
           boardTheme: state.activeTheme,
           boardImageUrl: state.activeBoardImageUrl,
           pieceSet: state.activePieceSet,
-          pieceUrls: state.activePieceUrls,
+          pieceUrls: state.syncedPieceUrls,
           soundTheme: newSound
         };
         applySyncedChessComTheme(newTheme);
@@ -590,7 +594,7 @@
             boardTheme: key,
             boardImageUrl: t.boardImageUrl,
             pieceSet: state.activePieceSet,
-            pieceUrls: state.activePieceUrls,
+            pieceUrls: state.syncedPieceUrls,
             soundTheme: state.activeSoundTheme
           };
           applySyncedChessComTheme(newTheme);
@@ -1271,12 +1275,12 @@
 
     if (!state.isFlipped) {
       els.evalBarBlack.style.height = `${blackPct}%`;
-      els.evalBarBlack.style.background = '#403d39';
-      els.evalBarWhite.style.background = '#ffffff';
+      els.evalBarBlack.style.background = 'var(--clgr-eval-black, #403d39)';
+      els.evalBarWhite.style.background = 'var(--clgr-eval-white, #ffffff)';
     } else {
       els.evalBarBlack.style.height = `${whitePct}%`;
-      els.evalBarBlack.style.background = '#ffffff';
-      els.evalBarWhite.style.background = '#403d39';
+      els.evalBarBlack.style.background = 'var(--clgr-eval-white, #ffffff)';
+      els.evalBarWhite.style.background = 'var(--clgr-eval-black, #403d39)';
     }
 
     const label = formatEvalLabel(cp, mate).replace(/^[+-]/, '');
@@ -1284,13 +1288,13 @@
     if (!state.isFlipped) {
       els.evalScoreBottom.textContent = whiteWinning ? label : '';
       els.evalScoreTop.textContent = !whiteWinning ? label : '';
-      els.evalScoreTop.style.color = '#ffffff';
-      els.evalScoreBottom.style.color = '#403d39';
+      els.evalScoreTop.style.color = 'var(--clgr-eval-white, #ffffff)';
+      els.evalScoreBottom.style.color = 'var(--clgr-eval-black, #403d39)';
     } else {
       els.evalScoreTop.textContent = whiteWinning ? label : '';
       els.evalScoreBottom.textContent = !whiteWinning ? label : '';
-      els.evalScoreTop.style.color = '#403d39';
-      els.evalScoreBottom.style.color = '#ffffff';
+      els.evalScoreTop.style.color = 'var(--clgr-eval-black, #403d39)';
+      els.evalScoreBottom.style.color = 'var(--clgr-eval-white, #ffffff)';
     }
 
     if (depthMeta && typeof depthMeta === 'object' && 'depth' in depthMeta) {
@@ -1571,18 +1575,10 @@
 
   function getUserMistakePlies() {
     const moves = state.reviewReport?.moves || [];
-    const userColor =
-      state.rawPayload?.orientation === 'black'
-        ? 'b'
-        : state.rawPayload?.orientation === 'white'
-          ? 'w'
-          : (state.isFlipped ? 'b' : 'w');
-    const userMistakes = moves
-      .filter((m) => m.color === userColor && ['blunder', 'mistake', 'miss'].includes(m.classification?.key))
-      .map((m) => m.ply);
-    if (userMistakes.length > 0) return userMistakes;
+    const userColor = personalSide(state.rawPayload, state.accountName);
+    // Allow practice from either side for neutral imports and spectator games.
     return moves
-      .filter((m) => ['blunder', 'mistake', 'miss'].includes(m.classification?.key))
+      .filter((m) => (!userColor || m.color === userColor) && ['blunder', 'mistake', 'miss'].includes(m.classification?.key))
       .map((m) => m.ply);
   }
 
@@ -2373,7 +2369,7 @@
         plies: curDm.plies,
         thinking: false
       });
-      const userAcc = state.isFlipped ? state.reviewReport.summary.accuracy.b : state.reviewReport.summary.accuracy.w;
+      const userAcc = state.reviewReport.summary.accuracy[personalSide(state.rawPayload, state.accountName)];
       setCoachMood(userAcc >= 82 ? 'positive' : 'neutral');
       els.coachBadgeIcon.innerHTML = '';
       els.coachHeadline.textContent = 'Game Review';
@@ -2527,14 +2523,14 @@
       }
 
       const areaMarkup = curve && curve.areaPath
-        ? `<path d="${curve.areaPath}" fill="#ffffff" />`
-        : `<polygon points="0,${height} ${pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ')} ${width},${height}" fill="#ffffff" />`;
+        ? `<path d="${curve.areaPath}" fill="var(--clgr-eval-white, #ffffff)" />`
+        : `<polygon points="0,${height} ${pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ')} ${width},${height}" fill="var(--clgr-eval-white, #ffffff)" />`;
       const lineMarkup = curve && curve.linePath
         ? `<path d="${curve.linePath}" fill="none" stroke="#c8c6c3" stroke-width="1.25" stroke-linejoin="round" />`
         : '';
 
       svgEl.innerHTML = `
-        <rect x="0" y="0" width="${width}" height="${height}" fill="#403d39" />
+        <rect x="0" y="0" width="${width}" height="${height}" fill="var(--clgr-eval-black, #403d39)" />
         ${areaMarkup}
         ${lineMarkup}
         <line x1="0" y1="${height / 2}" x2="${width}" y2="${height / 2}" stroke="#8c8a88" stroke-opacity="0.52" stroke-width="1" />
@@ -2579,6 +2575,36 @@
     };
   }
 
+  function renderClockReport() {
+    const report = document.getElementById('clock-report');
+    const limit = Number(document.getElementById('clock-threshold').value);
+    const { w, b } = window.AnalyzerModule.clockPressure(state.reviewReport?.moves || [], limit);
+    const visible = Boolean(w.timed + b.timed);
+    report.classList.toggle('hidden', !visible);
+    if (!visible) return;
+    const count = w.errors.length + b.errors.length;
+    document.getElementById('clock-summary').textContent =
+      count + (count === 1 ? ' error' : ' errors') + ' at ' + limit + 's or less';
+    const rows = document.getElementById('clock-rows');
+    rows.replaceChildren();
+    for (const [label, row] of [['White', w], ['Black', b]]) {
+      if (!row.timed) continue;
+      const line = document.createElement('div');
+      line.className = 'clock-line';
+      line.textContent = label + '  ·  ' + row.low + ' of ' + row.timed + ' timed moves under pressure';
+      rows.append(line);
+      for (const { move, seconds } of row.errors) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'clock-jump';
+        btn.textContent = move.moveNumber + (move.color === 'w' ? '. ' : '... ') + move.san +
+          '  ·  ' + move.classification.label + '  ·  ' + Number(seconds.toFixed(1)) + 's';
+        btn.onclick = () => goToPly(move.ply, true);
+        rows.append(btn);
+      }
+    }
+  }
+
   function renderReportCard() {
     if (!state.reviewReport) return;
     if (els.preAnalysisCard) els.preAnalysisCard.classList.add('hidden');
@@ -2621,6 +2647,7 @@
     }
     renderEvalArcSvg(els.evalGraphSvg, moves, state.graphMode, els.evalGraphTooltip);
     renderEvalArcSvg(els.moveByMoveGraphSvg, moves, 'eval', null);
+    renderClockReport();
 
     // Practice Mistakes Drill Button & Share/Re-run visibility
     const mistakePlies = getUserMistakePlies();
@@ -2827,6 +2854,7 @@
     const whiteRating = p.white?.rating || headers.WhiteElo || '';
     const blackRating = p.black?.rating || headers.BlackElo || '';
 
+    document.getElementById('clock-report').classList.add('hidden');
     if (els.preAnalysisCard) els.preAnalysisCard.classList.remove('hidden');
     if (els.overviewEvalGraphWrap) els.overviewEvalGraphWrap.classList.add('hidden');
     if (els.gameOverviewResultsCard) els.gameOverviewResultsCard.classList.add('hidden');
@@ -2862,15 +2890,6 @@
 
     if (els.btnDrillMistakes) els.btnDrillMistakes.classList.add('hidden');
     if (els.overviewSubActions) els.overviewSubActions.classList.add('hidden');
-  }
-
-  function computeReportCacheKey(payload, parsed) {
-    if (payload?.gameSignature) return `${payload.gameSignature}|v2.3`;
-    if (!parsed?.moves?.length) return '';
-    const w = parsed.headers?.White || payload?.players?.white?.username || 'W';
-    const b = parsed.headers?.Black || payload?.players?.black?.username || 'B';
-    const sample = parsed.moves.slice(0, 12).map((m) => m.san).join('');
-    return `${w}_${b}_${parsed.moves.length}_${sample}_${parsed.result || '*'}|v2.3`;
   }
 
   async function loadCachedReport(cacheKey, expectedPlyCount) {
@@ -2914,12 +2933,10 @@
   async function savePersonalMistakesFromReport(report) {
     if (!report || typeof extractPersonalMistakePuzzles !== 'function') return;
     try {
-      const userColor = state.isFlipped ? 'b' : 'w';
+      const userColor = personalSide(state.rawPayload, state.accountName);
+      if (!userColor) return;
       const players = state.rawPayload?.players || {};
-      let extracted = extractPersonalMistakePuzzles(report, userColor, players);
-      if (extracted.length === 0) {
-        extracted = extractPersonalMistakePuzzles(report, 'both', players);
-      }
+      const extracted = extractPersonalMistakePuzzles(report, userColor, players);
       if (extracted.length === 0) return;
 
       const data = await storageGet(['myMistakePuzzles']);
@@ -3002,7 +3019,7 @@
       renderReportCard();
       renderMovesList();
 
-      const cacheKey = computeReportCacheKey(state.rawPayload, state.parsedGame);
+      const cacheKey = computeReportCacheKey(state.parsedGame, state.settings.depth || 8);
       if (cacheKey) {
         saveCachedReport(cacheKey, report).catch(() => {});
       }
@@ -3105,11 +3122,13 @@
     setReviewSubView('overview');
 
     const forceReanalyze = options.forceReanalyze === true;
-    const cacheKey = !forceReanalyze ? computeReportCacheKey(payload, parsed) : '';
+    const cacheKey = !forceReanalyze ? computeReportCacheKey(parsed, state.settings.depth || 8) : '';
     const cachedReport = cacheKey ? await loadCachedReport(cacheKey, parsed.moves.length) : null;
 
+    if (state.rawPayload !== payload) return;
     if (cachedReport) {
       state.reviewReport = cachedReport;
+      persistAnalyzedSummaryToRecent(payload, cachedReport.summary).catch(() => {});
       renderReportCard();
       updatePrimaryReviewCtaLabel();
       renderMovesList();
@@ -3129,46 +3148,30 @@
     }
   }
 
+  let localLibraryWriter;
+  async function changeLibrary(action, payload, meta) {
+    if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage && chrome.runtime?.id) {
+      const response = await chrome.runtime.sendMessage({ type: 'UPDATE_REVIEW_LIBRARY', action, payload, meta });
+      if (!response?.ok) throw new Error(response?.error || 'Game library unavailable');
+      return response.gameId;
+    }
+    localLibraryWriter ??= createGameLibrary({
+      get: storageGet, set: storageSet, remove: storageRemoveKeys,
+      getKeys: async () => Object.keys(localStorage).filter((k) => k.startsWith('clgr_')).map((k) => k.slice(5))
+    });
+    return localLibraryWriter({ action, payload, meta });
+  }
+
   async function persistAnalyzedSummaryToRecent(payload, summary) {
-    const data = await storageGet(['recentGames']);
-    const list = Array.isArray(data.recentGames) ? data.recentGames : [];
-    const idx = list.findIndex(
-      (g) =>
-        (payload.id && g.id === payload.id) ||
-        (payload.gameSignature && g.gameSignature === payload.gameSignature) ||
-        (payload.pgn && g.pgn === payload.pgn)
-    );
+    if (!payload?.pgn || !payload.result || payload.result === '*') return;
+    const userColor = personalSide(payload, state.accountName);
     const cachedMeta = {
       cachedAccuracy: { w: summary.accuracy.w, b: summary.accuracy.b },
       cachedRating: { w: summary.estimatedRating.w, b: summary.estimatedRating.b },
       cachedOpening: summary.opening?.name || ''
     };
-    if (idx >= 0) {
-      list[idx] = {
-        ...list[idx],
-        ...cachedMeta
-      };
-      await storageSet({ recentGames: list });
-    } else if (payload?.pgn && payload.result && payload.result !== '*') {
-      const gameId = payload.id ? String(payload.id) : String(Date.now());
-      const entry = {
-        ...payload,
-        id: gameId,
-        savedAt: payload.savedAt || new Date().toISOString(),
-        ...cachedMeta
-      };
-      payload.id = gameId;
-      const combined = [entry, ...list];
-      const updated = combined.slice(0, 30);
-      const droppedIds = combined.slice(30).map((g) => g?.id).filter(Boolean);
-      await storageSet({
-        recentGames: updated,
-        [`game_${gameId}`]: entry
-      });
-      if (droppedIds.length > 0) {
-        await storageRemoveKeys(droppedIds.map((id) => `game_${id}`));
-      }
-    }
+    const id = await changeLibrary('summary', { ...payload, userColor }, cachedMeta);
+    if (id) payload.id = id;
   }
 
   /* -------------------- Modals & 3-Tab Settings Modal (Picture 3) -------------------- */
@@ -3226,9 +3229,9 @@
     renderThemeModalGrid();
     populateWorkersSelect();
     const nightModeCheckbox = document.getElementById('setting-night-mode');
-    if (nightModeCheckbox) {
-      nightModeCheckbox.checked = state.settings.nightDarkMode === true;
-    }
+    if (!state.nightEditor) {
+      state.nightEditor = window.createNightEditor(document.getElementById('review-night-editor'), nightModeCheckbox, state.settings);
+    } else state.nightEditor.update(state.settings);
     document.getElementById('setting-auto-open').checked =
       state.settings.autoOpenOnFinish === true && state.settings.userExplicitAutoOpen === true;
     document.getElementById('setting-play-sounds').checked =
@@ -3258,7 +3261,6 @@
     const rawWorkers = document.getElementById('setting-workers').value;
     const parsedWorkers = rawWorkers === 'auto' ? 'auto' : (parseInt(rawWorkers, 10) || 'auto');
     const autoOpenChecked = document.getElementById('setting-auto-open').checked;
-    const nightDarkMode = Boolean(document.getElementById('setting-night-mode')?.checked);
     const rawEvalDepth = document.getElementById('setting-eval-depth')?.value || '18';
     const parsedEvalDepth = rawEvalDepth === 'infinite' ? 'infinite' : (parseInt(rawEvalDepth, 10) || 18);
 
@@ -3266,7 +3268,7 @@
       ...state.settings,
       autoOpenOnFinish: autoOpenChecked,
       userExplicitAutoOpen: autoOpenChecked,
-      nightDarkMode,
+      ...state.nightEditor.read(),
       playSounds: document.getElementById('setting-play-sounds').checked,
       depth: parseInt(document.getElementById('setting-depth').value, 10) || 8,
       evalBarDepth: parsedEvalDepth,
@@ -3368,12 +3370,12 @@
   }
 
   function getRecentOutcomeForUser(g) {
-    const res = String(g?.result || '').trim();
-    if (res === '1/2-1/2' || res === '½-½') return 'draw';
-    const userIsBlack = g?.orientation === 'black';
-    if (res === '1-0') return userIsBlack ? 'loss' : 'win';
-    if (res === '0-1') return userIsBlack ? 'win' : 'loss';
-    return 'other';
+    return personalOutcome(g, state.accountName);
+  }
+
+  function personalAccuracy(g) {
+    const side = personalSide(g, state.accountName);
+    return side ? g.cachedAccuracy?.[side] : undefined;
   }
 
   function formatRecentRelativeTime(iso) {
@@ -3406,16 +3408,10 @@
       pill.classList.toggle('active', pill.dataset.recentFilter === state.recentFilter);
     });
 
+    const reviewed = allList.filter((g) => Number.isFinite(personalAccuracy(g)));
     if (statsBar) {
-      const reviewed = allList.filter(
-        (g) => g.cachedAccuracy && Number.isFinite(g.cachedAccuracy.w) && Number.isFinite(g.cachedAccuracy.b)
-      );
       if (reviewed.length > 0) {
-        const avgAcc =
-          reviewed.reduce((sum, g) => {
-            const sideAcc = g.orientation === 'black' ? g.cachedAccuracy.b : g.cachedAccuracy.w;
-            return sum + (Number.isFinite(sideAcc) ? sideAcc : 0);
-          }, 0) / reviewed.length;
+        const avgAcc = reviewed.reduce((sum, g) => sum + personalAccuracy(g), 0) / reviewed.length;
         statsBar.textContent = `${allList.length} saved · Avg ${avgAcc.toFixed(1)}%`;
       } else {
         statsBar.textContent = `${allList.length} saved`;
@@ -3431,14 +3427,11 @@
       wrap.insertBefore(insightsEl, container);
     }
     if (insightsEl) {
-      const reviewed = allList.filter(
-        (g) => g.cachedAccuracy && Number.isFinite(g.cachedAccuracy.w) && Number.isFinite(g.cachedAccuracy.b)
-      );
       if (reviewed.length >= 2) {
         const pts = reviewed
           .slice(0, 15)
           .reverse()
-          .map((g) => (g.orientation === 'black' ? g.cachedAccuracy.b : g.cachedAccuracy.w));
+          .map(personalAccuracy);
         const minV = Math.max(0, Math.min(...pts) - 5);
         const maxV = Math.min(100, Math.max(...pts) + 5);
         const span = Math.max(10, maxV - minV);
@@ -3459,7 +3452,7 @@
           if (!name || name === 'Starting Position') continue;
           const shortName = name.split(':')[0].trim();
           const cur = byOpening.get(shortName) || { name: shortName, games: 0, accSum: 0, w: 0, l: 0, d: 0 };
-          const acc = g.orientation === 'black' ? g.cachedAccuracy.b : g.cachedAccuracy.w;
+          const acc = personalAccuracy(g);
           cur.games++;
           cur.accSum += acc;
           const out = getRecentOutcomeForUser(g);
@@ -3564,13 +3557,7 @@
       delBtn.textContent = '✕';
       delBtn.addEventListener('click', async (ev) => {
         ev.stopPropagation();
-        const fresh = await storageGet(['recentGames']);
-        const freshList = Array.isArray(fresh.recentGames) ? fresh.recentGames : allList;
-        const updated = g.id
-          ? freshList.filter((item) => item.id !== g.id)
-          : freshList.filter((item) => item.savedAt !== g.savedAt || item.pgn !== g.pgn);
-        await storageSet({ recentGames: updated });
-        if (g.id) await storageRemoveKeys([`game_${g.id}`]);
+        await changeLibrary('remove', { id: g.id, savedAt: g.savedAt, pgn: g.pgn });
         populateRecentGames(document.getElementById('recent-search-input')?.value || '', state.recentFilter);
       });
 
@@ -4194,11 +4181,7 @@
         state.clearRecentArmedUntil = 0;
         btnClearRecent.textContent = 'Clear All';
         btnClearRecent.classList.remove('is-confirm');
-        const data = await storageGet(['recentGames']);
-        const list = Array.isArray(data.recentGames) ? data.recentGames : [];
-        const keysToRemove = list.map((g) => g?.id && `game_${g.id}`).filter(Boolean);
-        await storageSet({ recentGames: [] });
-        await storageRemoveKeys(keysToRemove);
+        await changeLibrary('clear');
         void populateRecentGames('', state.recentFilter);
       });
     }
@@ -4382,7 +4365,7 @@
             boardTheme: state.activeTheme,
             boardImageUrl: state.activeBoardImageUrl,
             pieceSet: state.activePieceSet,
-            pieceUrls: state.activePieceUrls
+            pieceUrls: state.syncedPieceUrls
           },
           orientation: 'white'
         }, { autoAnalyze: true });
@@ -4410,7 +4393,7 @@
             boardTheme: state.activeTheme,
             boardImageUrl: state.activeBoardImageUrl,
             pieceSet: state.activePieceSet,
-            pieceUrls: state.activePieceUrls
+            pieceUrls: state.syncedPieceUrls
           },
           orientation: 'white'
         });
@@ -4509,6 +4492,10 @@
           applySyncedChessComTheme(changes.lastSyncedTheme.newValue);
           renderBoard();
         }
+        if (changes.clgrLoggedInUser) {
+          state.accountName = changes.clgrLoggedInUser.newValue || '';
+          void populateRecentGames(document.getElementById('recent-search-input')?.value || '', state.recentFilter);
+        }
         if (changes.reviewSettings?.newValue) {
           const nextSettings = changes.reviewSettings.newValue;
           const prevShowBest = state.settings.showBestMove !== false;
@@ -4522,9 +4509,10 @@
             state.settings.workers = nextSettings.workers;
             if (state.enginePool) state.enginePool.setPoolSize(nextSettings.workers);
           }
-          const nextNight = nextSettings.nightDarkMode === true;
-          if (Boolean(state.settings.nightDarkMode) !== nextNight) {
-            state.settings.nightDarkMode = nextNight;
+          const nextNight = window.CLGRNight.options(nextSettings);
+          if (Object.keys(nextNight).some((key) => state.settings[key] !== nextNight[key])) {
+            Object.assign(state.settings, nextNight);
+            state.nightEditor?.update(state.settings);
             applySyncedChessComTheme(state.lastSyncedThemeObj || {
               boardTheme: state.activeTheme,
               boardImageUrl: state.activeBoardImageUrl,
@@ -4539,7 +4527,9 @@
 
   async function initApp() {
     bindEvents();
-    const stored = await storageGet(['reviewSettings', 'latestGame', 'lastSyncedTheme']);
+    document.getElementById('clock-threshold').addEventListener('change', renderClockReport);
+    const stored = await storageGet(['reviewSettings', 'latestGame', 'lastSyncedTheme', 'clgrLoggedInUser']);
+    state.accountName = stored.clgrLoggedInUser || '';
     if (stored.reviewSettings) {
       state.settings = {
         ...state.settings,
@@ -4614,7 +4604,7 @@
       const specific = await storageGet([`game_${gameId}`]);
       gamePayload = specific[`game_${gameId}`] || null;
     }
-    if (!gamePayload) {
+    if (!gameId) {
       gamePayload = stored.latestGame || null;
     }
 
