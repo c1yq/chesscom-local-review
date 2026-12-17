@@ -4,3 +4,10 @@ dist/
 .DS_Store
 Thumbs.db
 node_modules/
+__pycache__/
+*.pyc
+/chesscom-local-review-v*.patch
+/debug.log
+/menu-preview.html
+/night-board-preview*.html
+*.bundle

@@ -1658,6 +1658,8 @@ html, body {
   border-top: 1px solid rgba(255, 255, 255, 0.05);
 }
 
+.overview-actions :is(#nav-review-btn, #btn-play) { display: none; }
+
 .bottom-action-btn {
   border: none;
   background: transparent;
@@ -2333,6 +2335,12 @@ html, body {
   gap: 8px;
   margin-top: 10px;
 }
+
+.raw-pgn-actions { display: flex; gap: 6px; }
+#btn-copy-raw-pgn { flex: 1; }
+#btn-game-recap { padding: 0; width: 36px; color: #a4d36a; }
+#btn-game-recap svg { vertical-align: middle; }
+#btn-game-recap[hidden] { display: none; }
 
 .shortcuts-grid {
   display: grid;

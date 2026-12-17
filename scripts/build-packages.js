@@ -69,6 +69,7 @@ function buildAll() {
   fs.rmSync(distFirefoxDir, { recursive: true, force: true });
   fs.mkdirSync(distFirefoxDir, { recursive: true });
   fs.copyFileSync(path.join(ROOT, 'manifest.firefox.json'), path.join(distFirefoxDir, 'manifest.json'));
+  fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(distFirefoxDir, 'LICENSE'));
   copyRecursiveSync(path.join(ROOT, 'icons'), path.join(distFirefoxDir, 'icons'));
   copyRecursiveSync(path.join(ROOT, 'src'), path.join(distFirefoxDir, 'src'));
 
@@ -80,6 +81,7 @@ function buildAll() {
   fs.rmSync(distChromeDir, { recursive: true, force: true });
   fs.mkdirSync(distChromeDir, { recursive: true });
   fs.copyFileSync(path.join(ROOT, 'manifest.json'), path.join(distChromeDir, 'manifest.json'));
+  fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(distChromeDir, 'LICENSE'));
   copyRecursiveSync(path.join(ROOT, 'icons'), path.join(distChromeDir, 'icons'));
   copyRecursiveSync(path.join(ROOT, 'src'), path.join(distChromeDir, 'src'));
 

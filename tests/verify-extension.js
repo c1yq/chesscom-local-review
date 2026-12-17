@@ -728,7 +728,7 @@ async function runAll() {
 
   await test('v1.7.0 QoL & features: isCheck sound, TCN clocks, storage pruning, ECO book continuations, Left Book & My Mistakes extractor', async () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.strictEqual(manifest.version, '2.6.1');
+    assert.strictEqual(manifest.version, '2.9.3');
     assert.ok(manifest.host_permissions.includes('https://explorer.lichess.ovh/*'));
     assert.ok(manifest.content_security_policy.extension_pages.includes('https://explorer.lichess.ovh'));
 
@@ -806,7 +806,7 @@ async function runAll() {
 
   await test('v1.8.0 Pure CPU Stockfish 19 Lite engine, 7-Piece Syzygy Tablebase, SEE move accuracy & Unlimited Eval Bar depth', async () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-    assert.strictEqual(manifest.version, '2.6.1');
+    assert.strictEqual(manifest.version, '2.9.3');
     assert.ok(manifest.host_permissions.includes('https://tablebase.lichess.ovh/*'));
     assert.ok(manifest.content_security_policy.extension_pages.includes('https://tablebase.lichess.ovh'));
     assert.strictEqual(fs.existsSync(path.join(ROOT, 'src/review/js/gpu-engine.js')), false, 'gpu-engine.js must be removed');
@@ -1195,7 +1195,7 @@ async function runAll() {
     assert.ok(depthMenuIdx !== -1 && bestToggleIdx > depthMenuIdx, 'Expected eval-best-move-toggle inside #eval-depth-menu');
     assert.ok(reviewSrc.includes('state.settings.showBestMove !== false'), 'Expected Review Studio best-move arrow gated on showBestMove');
     assert.ok(popupHtml.includes('id="toggle-eval-best-move"'), 'Expected popup Best Move toggle');
-    assert.ok(popupJs.includes('spectatorShowBestMove:') && popupJs.includes('showBestMove:'), 'Expected popup to persist spectatorShowBestMove and showBestMove');
+    assert.ok(popupJs.includes('spectatorShowBestMove:') && !popupJs.includes('showBestMove:'), 'Spectator settings must preserve the studio arrow preference');
 
     // 5. Fast analyzer Stage 0 pre-prune builds fenHints with isBook (without downgrading shared forced-reply fenAfter)
     let seenOptions = null;
@@ -1628,6 +1628,8 @@ async function runAll() {
       'src/review/js/engine-pool.js',
       'src/offscreen/offscreen.js',
       'src/review/js/game-library.js',
+      'src/live-games.js',
+      'src/background/favorites.js',
       'src/background/service-worker.js'
     ]);
     assert.ok(ffManifest.content_security_policy?.extension_pages?.includes("'wasm-unsafe-eval'"));
@@ -1686,6 +1688,7 @@ try {
           .trim()
           .split(/\r?\n/);
         assert.ok(entryLines.includes('manifest.json'), `${path.basename(arcPath)} must contain root manifest.json, got: ${entryLines.slice(0, 5)}`);
+        assert.ok(entryLines.includes('LICENSE'), 'Missing project license');
         assert.ok(entryLines.includes('src/background/service-worker.js'), `${path.basename(arcPath)} missing src/background/service-worker.js`);
         assert.ok(entryLines.includes('src/review/js/game-library.js'), 'Missing shared game library');
         assert.ok(entryLines.every((n) => !n.includes('\\')), `${path.basename(arcPath)} must not contain backslashes`);

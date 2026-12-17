@@ -1,5 +1,5 @@
 /**
- * Background Service Worker for Chess.com Local Game Review (v2.6.1).
+ * Background Service Worker for Chess.com Local Game Review (v2.9.3).
  * - Enforces fail-closed post-game and spectator anti-cheat gates.
  * - Persists spectator tab tracking across MV3 service-worker suspend cycles.
  * - Routes verified spectator FEN evaluations to the Offscreen Stockfish 19 Lite worker.
@@ -123,7 +123,7 @@ function isBlockedSpectatorTabUrl(url, options = {}) {
 }
 
 // Firefox loads the shared script via its event-page manifest.
-if (typeof importScripts === 'function') importScripts('../review/js/game-library.js');
+if (typeof importScripts === 'function') importScripts('../review/js/game-library.js', '../live-games.js', 'favorites.js');
 const { computeOrphanedGameStorageKeys, createGameLibrary } =
   typeof module !== 'undefined' && module.exports ? require('../review/js/game-library.js') : globalThis.CLGRGameLibrary;
 let libraryWriter;
@@ -363,7 +363,7 @@ async function ensureChessComTabScripts(tabId) {
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
-      files: ['src/review/js/chess.js', 'src/night.js', 'src/content/content.js', 'src/content/player-stats.js'],
+      files: ['src/review/js/chess.js', 'src/night.js', 'src/live-games.js', 'src/content/content.js', 'src/content/player-stats.js'],
       world: 'ISOLATED'
     });
   } catch {}

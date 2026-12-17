@@ -118,8 +118,34 @@
       return `${this.getPositionKey()} ${this.halfmove} ${this.fullmove}`;
     }
 
-    _recordPosition() {
+    // FEN records the target of a double push even if no legal capture
+    // exists. Repetition only depends on the moves actually available.
+    getRepetitionKey() {
       const key = this.getPositionKey();
+      if (this.epSquare < 0) return key;
+      const us = this.turn;
+      const to = this.epSquare;
+      const behind = to + (us === 'w' ? 8 : -8);
+      for (const from of [behind - 1, behind + 1]) {
+        if (this.board[from] !== (us === 'w' ? 'P' : 'p') || !this._canCaptureEp(from, to)) continue;
+        const move = { from, to, piece: 'p', isEnPassant: true };
+        const snapshot = this._makeRawMove(move);
+        const legal = !this.inCheck(us);
+        this._unmakeRawMove(move, snapshot);
+        if (legal) return key;
+      }
+      return key.slice(0, key.lastIndexOf(' ') + 1) + '-';
+    }
+
+    _canCaptureEp(from, to) {
+      const white = this.turn === 'w';
+      return to === this.epSquare && !this.board[to] &&
+        Math.floor(to / 8) === (white ? 2 : 5) && Math.abs(from % 8 - to % 8) === 1 &&
+        this.board[to + (white ? 8 : -8)] === (white ? 'p' : 'P');
+    }
+
+    _recordPosition() {
+      const key = this.getRepetitionKey();
       this.positionCounts.set(key, (this.positionCounts.get(key) || 0) + 1);
     }
 
@@ -281,7 +307,7 @@
               } else {
                 moves.push({ from: sq, to: capSq, piece: 'p', color: us, promotion: null, captured: pieceType(target) });
               }
-            } else if (capSq === this.epSquare) {
+            } else if (this._canCaptureEp(sq, capSq)) {
               moves.push({ from: sq, to: capSq, piece: 'p', color: us, promotion: null, captured: 'p', isEnPassant: true });
             }
           }
@@ -591,20 +617,21 @@
       }
       if (pieces.length === 0) return true;
       if (pieces.length === 1 && (pieces[0].p === 'n' || pieces[0].p === 'b')) return true;
-      if (
-        pieces.length === 2 &&
-        pieces[0].p === 'b' &&
-        pieces[1].p === 'b' &&
-        pieces[0].sqColor === pieces[1].sqColor
-      ) {
-        return true;
-      }
-      return false;
+      // Promotions can leave more than two bishops on the same square color.
+      return pieces.every(piece => piece.p === 'b' && piece.sqColor === pieces[0].sqColor);
     }
 
-    isThreefoldRepetition() {
-      const key = this.getPositionKey();
-      return (this.positionCounts.get(key) || 0) >= 3;
+    isThreefoldRepetition(history) {
+      const key = this.getRepetitionKey();
+      if (!history) return (this.positionCounts.get(key) || 0) >= 3;
+      // Play vs Stockfish keeps FEN snapshots so that Undo can drop a turn.
+      const prefix = key.slice(0, key.lastIndexOf(' ') + 1);
+      let matches = 0;
+      for (const fen of history) {
+        if (typeof fen !== 'string' || !fen.startsWith(prefix)) continue;
+        if (new ChessGame(fen).getRepetitionKey() === key && ++matches >= 3) return true;
+      }
+      return false;
     }
 
     isGameOver() {
@@ -1152,6 +1179,8 @@
           tokens.push({ type: 'comment', value: commentText.trim() });
         }
         i = end >= 0 ? end + 1 : body.length;
+      } else if (ch === '}') {
+        throw new Error('Unexpected closing brace in PGN.');
       } else if (ch === ';') {
         const end = body.indexOf('\n', i + 1);
         i = end >= 0 ? end + 1 : body.length;
@@ -1205,7 +1234,7 @@
       if (!sanClean) continue;
 
       const ply = moves.length + 1;
-      const moveNumber = Math.ceil(ply / 2);
+      const moveNumber = game.fullmove;
       const played = game.move(sanClean);
       if (!played) {
         throw new Error(`Illegal or unrecognized PGN move "${w}" at ply ${ply}.`);
@@ -1253,7 +1282,31 @@
     };
   }
 
+  // Match a single observed move, without inferring moves across a jump,
+  // missed update, or a switch to an unrelated position.
+  function moveBetweenPositions(before, after) {
+    if (typeof before !== 'string' || typeof after !== 'string') return null;
+    const a = before.trim().split(/\s+/);
+    const b = after.trim().split(/\s+/);
+    if (a.length !== 6 || b.length !== 6 || a[1] === b[1]) return null;
+    if (Number(b[5]) !== Number(a[5]) + (a[1] === 'b' ? 1 : 0)) return null;
+    try {
+      const game = new ChessGame(before);
+      const target = new ChessGame(after);
+      for (const move of game.legalMoves()) {
+        if (target.board[move.from] || !target.board[move.to]) continue;
+        const played = new ChessGame(before).move(move.uci);
+        const next = played?.fenAfter.split(' ');
+        // Chess.com may omit a non-capturable en passant square.
+        if (next && next[0] === b[0] && next[1] === b[1] && next[2] === b[2] &&
+            (next[3] === b[3] || b[3] === '-') && next[4] === b[4]) return played;
+      }
+    } catch { /* Invalid or unsupported position. */ }
+    return null;
+  }
+
   return {
+    moveBetweenPositions,
     START_FEN,
     PIECE_VALUES,
     PIECE_NAMES,

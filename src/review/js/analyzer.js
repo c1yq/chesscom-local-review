@@ -1084,7 +1084,7 @@
 
     const parts = [];
     for (const m of moves) {
-      const prefix = m.color === 'w' ? `${m.moveNumber}. ` : '';
+      const prefix = m.color === 'w' ? `${m.moveNumber}. ` : (parts.length ? '' : `${m.moveNumber}... `);
       const nag = nagMap[m.classification?.key] ? ` ${nagMap[m.classification.key]}` : '';
       const tags = [];
       if (m.evalAfter) {
@@ -1130,7 +1130,11 @@
       const prevMove = reviewReport.moves[m.ply - 2];
       if (!prevMove || !prevMove.fenBefore || !prevMove.uci) continue;
 
-      const topLine = m.evalBefore?.pvLines?.[0]?.pvUci || [m.evalBefore.bestMoveUci];
+      // Only accept a line that starts with the engine's recorded best
+      // move. Empty or stale PVs otherwise create invalid personal drills.
+      const pv = m.evalBefore?.pvLines?.[0]?.pvUci;
+      const topLine = Array.isArray(pv) && pv[0] === m.evalBefore.bestMoveUci
+        ? pv : [m.evalBefore.bestMoveUci];
       const desiredSolverLen = topLine.length >= 3 ? 3 : 1;
       const solverSlice = topLine.slice(0, desiredSolverLen);
       const fullMoves = [prevMove.uci, ...solverSlice];

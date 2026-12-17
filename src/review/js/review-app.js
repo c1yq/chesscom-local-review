@@ -387,6 +387,19 @@
     }
   }
 
+  // A studio tab may stay open across many popup edits. Only commit fields
+  // owned by this action, and read the shared record when its turn arrives.
+  let settingsWrites = Promise.resolve();
+  function saveReviewPatch(patch, extra = {}) {
+    const job = settingsWrites.then(async () => {
+      const { reviewSettings } = await storageGet(['reviewSettings']);
+      const current = normalizeReviewSettingsDepth(reviewSettings);
+      await storageSet({ ...extra, reviewSettings: { ...current, ...patch } });
+    });
+    settingsWrites = job.catch(err => console.warn('Could not save settings', err));
+    return job;
+  }
+
   async function storageRemoveKeys(keys) {
     const arr = Array.isArray(keys) ? keys : [keys];
     if (arr.length === 0) return;
@@ -534,10 +547,7 @@
         };
         applySyncedChessComTheme(newTheme);
         renderBoard();
-        await storageSet({
-          reviewSettings: state.settings,
-          lastSyncedTheme: newTheme
-        });
+        await saveReviewPatch({ pieceSet: newSet }, { lastSyncedTheme: newTheme });
       };
     }
 
@@ -565,10 +575,7 @@
         };
         applySyncedChessComTheme(newTheme);
         soundManager.play('move-self');
-        await storageSet({
-          reviewSettings: state.settings,
-          lastSyncedTheme: newTheme
-        });
+        await saveReviewPatch({ soundTheme: newSound }, { lastSyncedTheme: newTheme });
       };
     }
 
@@ -601,10 +608,7 @@
           state.settings.boardTheme = key;
           renderBoard();
           soundManager.play('move-self');
-          await storageSet({
-            reviewSettings: state.settings,
-            lastSyncedTheme: newTheme
-          });
+          await saveReviewPatch({ boardTheme: key }, { lastSyncedTheme: newTheme });
         });
         grid.appendChild(card);
       }
@@ -636,7 +640,9 @@
     if (switchAnalysisBtn) switchAnalysisBtn.classList.toggle('hidden', !isReviewTab);
     if (subtabs) subtabs.classList.toggle('hidden', isReviewTab);
     if (playbackControls) playbackControls.classList.toggle('hidden', showOnlyStartReview);
-    if (bottomActions) bottomActions.classList.toggle('hidden', showOnlyStartReview);
+    // PGN and recap export are available before running the engine.
+    bottomActions.classList.toggle('hidden', !state.parsedGame);
+    bottomActions.classList.toggle('overview-actions', showOnlyStartReview);
 
     if (isReviewTab) {
       els.footerOverviewCta.classList.toggle('hidden', !isOverview);
@@ -1648,13 +1654,8 @@
     }
     if (g.halfmove >= 100) return 'Draw (50-move rule)';
     if (g.isInsufficientMaterial()) return 'Draw (insufficient material)';
-    const curKey = g.getPositionKey();
     const allFens = [state.playEngineStartFen, ...state.playEngineHistory.map((h) => h.fenAfter)];
-    let reps = 0;
-    for (const f of allFens) {
-      if (typeof f === 'string' && f.split(/\s+/).slice(0, 4).join(' ') === curKey) reps++;
-    }
-    if (reps >= 3) return 'Draw by repetition';
+    if (g.isThreefoldRepetition(allFens)) return 'Draw by repetition';
     return null;
   }
 
@@ -1673,6 +1674,9 @@
   function updatePlayEngineStatusText(customText = null) {
     syncPlayEngineControls();
     if (!els.playEngineStatus) return;
+    if (!customText && state.playEngineGameOver && state.playEngineFen) {
+      customText = checkPlayEngineTerminal(state.playEngineFen);
+    }
     if (customText) {
       els.playEngineStatus.textContent = customText;
       return;
@@ -1931,9 +1935,11 @@
     state.selectedSq = null;
     state.legalTargets = [];
     if (state.enginePool) state.enginePool.stopLive();
-    updatePlayEngineStatusText();
+    const terminal = checkPlayEngineTerminal(state.playEngineFen);
+    state.playEngineGameOver = Boolean(terminal);
+    updatePlayEngineStatusText(terminal);
     renderBoard();
-    if (new ChessGame(state.playEngineFen).turn !== state.playEngineUserColor) {
+    if (!terminal && new ChessGame(state.playEngineFen).turn !== state.playEngineUserColor) {
       void triggerPlayEngineReply(state.playEngineRunId);
     }
   }
@@ -3203,9 +3209,11 @@
     }
     if (!select) return;
 
-    const presets = new Set([1, 2, 4, 6, 8, 12, 16, 24, 32, rec, hw]);
+    const presets = new Set([1, 2, 3, 4, 6, 8, 12, 16, 24, 32, rec, hw]);
+    const saved = Number(state.settings.workers);
+    if (Number.isInteger(saved) && saved > 0 && saved <= 32) presets.add(saved);
     const validCounts = Array.from(presets)
-      .filter((n) => n >= 1 && n <= Math.max(16, hw))
+      .filter((n) => n >= 1 && (n <= Math.max(16, hw) || n === saved))
       .sort((a, b) => a - b);
 
     select.innerHTML = '';
@@ -3225,6 +3233,7 @@
     }
   }
 
+  let initialForm = {};
   function populateSettingsForm() {
     renderThemeModalGrid();
     populateWorkersSelect();
@@ -3236,8 +3245,13 @@
       state.settings.autoOpenOnFinish === true && state.settings.userExplicitAutoOpen === true;
     document.getElementById('setting-play-sounds').checked =
       state.settings.playSounds !== false;
-    document.getElementById('setting-depth').value = String(state.settings.depth || 8);
-    document.getElementById('setting-depth-val').textContent = String(state.settings.depth || 8);
+    const reviewDepth = document.getElementById('setting-depth');
+    const depth = String(state.settings.depth || 8);
+    if (!Array.from(reviewDepth.options).some(o => o.value === depth)) {
+      reviewDepth.add(new Option(depth + ' moves', depth));
+    }
+    reviewDepth.value = depth;
+    document.getElementById('setting-depth-val').textContent = depth;
     const evalDepthEl = document.getElementById('setting-eval-depth');
     if (evalDepthEl) {
       const dStr = isUnlimitedDepthOption(state.settings.evalBarDepth)
@@ -3255,17 +3269,17 @@
     const desiredMaxTime = String(state.settings.maxTimeMs || 5000);
     maxTimeEl.value = Array.from(maxTimeEl.options).some((o) => o.value === desiredMaxTime) ? desiredMaxTime : '5000';
     document.getElementById('setting-open-mode').value = 'tab';
+    initialForm = readSettingsForm();
   }
 
-  async function saveSettingsFromForm(reanalyze = false) {
+  function readSettingsForm() {
     const rawWorkers = document.getElementById('setting-workers').value;
     const parsedWorkers = rawWorkers === 'auto' ? 'auto' : (parseInt(rawWorkers, 10) || 'auto');
     const autoOpenChecked = document.getElementById('setting-auto-open').checked;
     const rawEvalDepth = document.getElementById('setting-eval-depth')?.value || '18';
     const parsedEvalDepth = rawEvalDepth === 'infinite' ? 'infinite' : (parseInt(rawEvalDepth, 10) || 18);
 
-    state.settings = {
-      ...state.settings,
+    return {
       autoOpenOnFinish: autoOpenChecked,
       userExplicitAutoOpen: autoOpenChecked,
       ...state.nightEditor.read(),
@@ -3279,6 +3293,59 @@
       openMode: 'tab',
       userExplicitPopupMode: false
     };
+  }
+
+  // Refresh clean controls while leaving edits in an open dialog intact.
+  function syncSettingsDraft(nextNight, nightChanged) {
+    if (!state.nightEditor || document.getElementById('modal-settings').classList.contains('hidden')) return;
+    const draft = readSettingsForm();
+    const clean = key => draft[key] === initialForm[key];
+    if (nightChanged) {
+      const merged = { ...nextNight };
+      for (const key of Object.keys(merged)) {
+        if (!clean(key)) merged[key] = draft[key];
+        initialForm[key] = nextNight[key];
+      }
+      state.nightEditor.update(merged);
+    }
+    const fields = {
+      depth: 'setting-depth', evalBarDepth: 'setting-eval-depth', workers: 'setting-workers',
+      multiPv: 'setting-multipv', maxTimeMs: 'setting-max-time', playSounds: 'setting-play-sounds'
+    };
+    for (const [key, id] of Object.entries(fields)) {
+      const value = state.settings[key];
+      if (value === initialForm[key]) continue;
+      const field = document.getElementById(id);
+      if (clean(key)) {
+        if (key === 'playSounds') field.checked = value;
+        else {
+          if (key === 'workers') populateWorkersSelect();
+          if (key === 'depth') {
+            if (!Array.from(field.options).some(o => o.value === String(value))) {
+              field.add(new Option(value + ' moves', String(value)));
+            }
+            document.getElementById('setting-depth-val').textContent = String(value);
+          }
+          field.value = String(value);
+        }
+      }
+      initialForm[key] = value;
+    }
+  }
+
+  async function saveSettingsFromForm(reanalyze = false) {
+    const form = readSettingsForm();
+    const patch = Object.fromEntries(Object.entries(form).filter(([key, value]) => initialForm[key] !== value));
+    const statusEl = document.getElementById('settings-status');
+    try {
+      if (Object.keys(patch).length) await saveReviewPatch(patch);
+    } catch {
+      statusEl.textContent = 'Could not save settings. Try again.';
+      statusEl.classList.remove('hidden');
+      return;
+    }
+    initialForm = form;
+    Object.assign(state.settings, patch);
     syncEvalDepthMenuActive();
     applySyncedChessComTheme(state.lastSyncedThemeObj || {
       boardTheme: state.activeTheme,
@@ -3297,9 +3364,6 @@
     }
     state.liveAnalysisFen = null;
     updateCurrentMovePanel();
-    await storageSet({ reviewSettings: state.settings });
-
-    const statusEl = document.getElementById('settings-status');
     statusEl.textContent = 'Saved!';
     statusEl.classList.remove('hidden');
     setTimeout(() => statusEl.classList.add('hidden'), 2000);
@@ -3581,6 +3645,12 @@
         ? exportAnnotatedPgn(state.reviewReport, state.rawPayload?.players || {})
         : (state.rawPayload?.pgn || '');
     }
+    document.querySelector('label[for="export-pgn-preview"]').textContent = state.reviewReport ? 'Annotated PGN' : 'PGN';
+    document.getElementById('btn-copy-annotated-pgn').classList.toggle('hidden', !state.reviewReport);
+    document.getElementById('btn-download-summary-png').classList.toggle('hidden', !state.reviewReport);
+    document.getElementById('btn-copy-raw-pgn').textContent = state.reviewReport ? 'Copy Raw PGN' : 'Copy PGN';
+    document.getElementById('btn-game-recap').hidden =
+      !window.canDownloadGameRecap(state.rawPayload, state.parsedGame);
     openModal('modal-export');
   }
 
@@ -4012,7 +4082,7 @@
           els.evalDepthMenu.classList.add('hidden');
           syncEvalDepthMenuActive();
           updateEvalDepthChip(0, true);
-          await storageSet({ reviewSettings: state.settings });
+          await saveReviewPatch({ evalBarDepth: nextD });
           state.liveAnalysisFen = null;
           state.liveAnalysisEval = null;
           if (state.variationFen) {
@@ -4036,7 +4106,7 @@
           syncEvalDepthMenuActive();
           if (els.evalDepthMenu) els.evalDepthMenu.classList.add('hidden');
           renderBoard();
-          await storageSet({ reviewSettings: state.settings });
+          await saveReviewPatch({ showBestMove: nextVal });
         });
       }
     }
@@ -4207,10 +4277,23 @@
       if (state.settings.playSounds) {
         soundManager.play('move-self');
       }
-      await storageSet({ reviewSettings: state.settings });
+      await saveReviewPatch({ playSounds: state.settings.playSounds });
     });
 
     document.getElementById('nav-export-btn').addEventListener('click', openExportModal);
+    document.getElementById('btn-game-recap').addEventListener('click', async event => {
+      const button = event.currentTarget;
+      if (button.hidden || button.disabled) return;
+      button.disabled = true;
+      try {
+        await window.downloadGameRecap(state.rawPayload);
+        showExportStatus('Game recap saved as PNG.');
+      } catch {
+        showExportStatus('Could not export this game recap.');
+      } finally {
+        button.disabled = false;
+      }
+    });
     document.getElementById('nav-shortcuts-btn').addEventListener('click', () => openModal('modal-shortcuts'));
 
     document.getElementById('btn-copy-fen').addEventListener('click', async () => {
@@ -4247,12 +4330,12 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${w}_vs_${b}_reviewed.pgn`;
+      a.download = `${w}_vs_${b}${state.reviewReport ? "_reviewed" : ""}.pgn`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showExportStatus('Downloaded annotated .pgn file!');
+      showExportStatus(state.reviewReport ? 'Downloaded annotated PGN.' : 'Downloaded PGN.');
     });
 
     const recentSearch = document.getElementById('recent-search-input');
@@ -4497,7 +4580,21 @@
           void populateRecentGames(document.getElementById('recent-search-input')?.value || '', state.recentFilter);
         }
         if (changes.reviewSettings?.newValue) {
-          const nextSettings = changes.reviewSettings.newValue;
+          const nextSettings = normalizeReviewSettingsDepth(changes.reviewSettings.newValue);
+          const sound = nextSettings.playSounds !== false;
+          if (sound !== state.settings.playSounds) {
+            state.settings.playSounds = sound;
+            soundManager.setEnabled(sound);
+            updateSoundNavButton();
+          }
+          state.settings.depth = nextSettings.depth;
+          if (nextSettings.evalBarDepth !== state.settings.evalBarDepth) {
+            state.settings.evalBarDepth = nextSettings.evalBarDepth;
+            syncEvalDepthMenuActive();
+          }
+          for (const key of ['multiPv', 'maxTimeMs', 'autoOpenOnFinish', 'userExplicitAutoOpen']) {
+            if (Object.hasOwn(nextSettings, key)) state.settings[key] = nextSettings[key];
+          }
           const prevShowBest = state.settings.showBestMove !== false;
           const nextShowBest = nextSettings.showBestMove !== false;
           if (prevShowBest !== nextShowBest) {
@@ -4510,9 +4607,10 @@
             if (state.enginePool) state.enginePool.setPoolSize(nextSettings.workers);
           }
           const nextNight = window.CLGRNight.options(nextSettings);
-          if (Object.keys(nextNight).some((key) => state.settings[key] !== nextNight[key])) {
+          const nightChanged = Object.keys(nextNight).some(key => state.settings[key] !== nextNight[key]);
+          syncSettingsDraft(nextNight, nightChanged);
+          if (nightChanged) {
             Object.assign(state.settings, nextNight);
-            state.nightEditor?.update(state.settings);
             applySyncedChessComTheme(state.lastSyncedThemeObj || {
               boardTheme: state.activeTheme,
               boardImageUrl: state.activeBoardImageUrl,

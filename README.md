@@ -1,106 +1,142 @@
-# Chess.com Local Game Review
+<p align="center">
+  <img src="icons/icon128.png" width="72" alt="">
+</p>
+<h1 align="center">Chess.com Local Game Review</h1>
+<p align="center">
+  Review finished games with Stockfish 19 Lite running on your own CPU.<br>
+  Retry a mistake, save a position, or practice it later as a puzzle.
+</p>
+<p align="center">
+  <a href="https://github.com/c1yq/chesscom-local-review/releases/tag/v2.9.3"><img alt="Release v2.9.3" src="https://img.shields.io/badge/release-v2.9.3-81b64c?style=flat-square"></a>
+  <a href="#installation"><img alt="Chrome, Brave and Edge" src="https://img.shields.io/badge/Chrome%20%C2%B7%20Brave%20%C2%B7%20Edge-MV3-407abb?style=flat-square"></a>
+  <a href="#installation"><img alt="Firefox and LibreWolf 128+" src="https://img.shields.io/badge/Firefox%20%C2%B7%20LibreWolf-128%2B-c66935?style=flat-square"></a>
+  <a href="LICENSE"><img alt="GNU GPL v3" src="https://img.shields.io/badge/license-GPLv3-555?style=flat-square"></a>
+</p>
+<p align="center">
+  <strong><a href="https://github.com/c1yq/chesscom-local-review/releases/download/v2.9.3/chesscom-local-review-v2.9.3.zip">Download Chrome ZIP</a></strong>
+  &nbsp; · &nbsp;
+  <strong><a href="https://github.com/c1yq/chesscom-local-review/releases/download/v2.9.3/chesscom-local-review-v2.9.3-firefox.xpi">Download Firefox XPI (unsigned)</a></strong>
+  &nbsp; · &nbsp;
+  <a href="CHANGELOG.md">What's new</a>
+</p>
 
-[![Version](https://img.shields.io/badge/version-v2.6.1-81b64c?style=flat-square)](https://github.com/c1yq/chesscom-local-review/releases/latest)
-[![Manifest V3](https://img.shields.io/badge/Manifest-V3-3b82f6?style=flat-square)](#installation)
-[![Browsers](https://img.shields.io/badge/Chrome%20%7C%20Brave%20%7C%20Edge%20%7C%20Firefox%20%7C%20LibreWolf-262421?style=flat-square)](#installation)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue?style=flat-square)](LICENSE)
+![Review Studio showing the move Qb3, a move explanation and the evaluation graph in the Grove theme](docs/screenshots/review.png)
 
-A local, privacy-first browser extension for **Chess.com** powered by **Stockfish 19 Lite (WebAssembly)**. Get Chess.com-style Game Reviews, live Spectator analysis, Player Stats, five night board themes, and 4,250 offline Lichess puzzles — computed **100% locally on your CPU**.
-
----
-
-## Features
-
-| Feature | Description |
-|---|---|
-| **Local Game Review** | Accuracy (CAPS2/WDL-blended), move classifications (*Brilliant* → *Blunder*), coach explanations, eval & clock graphs, estimated rating, key moments, **Play vs Stockfish** from any position, and **one-click Lichess export**. |
-| **Recent Library & Insights** | Saves up to 30 reviewed games locally with search/outcome filters, an **Accuracy Trend sparkline**, and an **Openings Breakdown** (W/L/D & lowest average accuracy first). |
-| **Spectator Eval Bar** | Live local Stockfish bar when watching other players' games, with configurable depth (`d8` → `∞`), best-move arrow, **Why this move?** explanation card (idea, plan, clickable PV line), **Blunder / Big Swing alerts** (`??` / `?!`), and one-click **Copy FEN / PGN**. |
-| **Auto-Watch Next Game** | Automatically follows the player you're spectating into their next live game via Chess.com's presence feed, with a quick player switcher pill. |
-| **Player Stats Overlay** | Live W/L/D record, win/loss streaks, Head-to-Head (`H2H`), White/Black score split, recent form dots, rating sparkline, device icon, account age warning, and fast **last-10% All-Time Avg. accuracy** for players with >1,000 games. |
-| **Night board** | Choose Lunar, Grove, Iris, Copper or Slate. Preview the board, adjust square brightness from 75% to 120% and keep your usual pieces or use the shaded set. On Chess.com the site layout and page colors stay unchanged. |
-| **Time pressure** | After reviewing a game with clock data, open Time pressure. Pick 10, 30 or 60 seconds to see mistakes, misses and blunders for each side and jump to a move. The report uses the player's previous recorded clock, skipping decisions without that reading. |
-| **Free Unlimited Puzzles** | 4,250 bundled Lichess CC0 puzzles, Rated mode, Theme & Rating filters, Puzzle Rush, Live Lichess Daily puzzle, **View Best Move**, and drills built from your own mistakes. |
-| **Modular Toggles** | Turn off **Free Game Analysis**, **Free Unlimited Puzzles**, **Spectator Eval Bar**, **Player Stats**, or any individual feature cleanly from the popup. |
-
----
-
-### Night board settings
-
-Click a palette in the popup to turn it on. The selection syncs locally with Review Studio and Puzzles. You can also use Settings > Interface > Save in Review Studio, or the board settings in Puzzles. Toggle the night board off to restore your usual theme. Reset restores Lunar at 100% with shaded pieces. The shaded set uses scalable vector artwork. Turn off **Keep my pieces** to see it. Run `node scripts/build-night-preview.js` and open `night-board-preview-v2.6.1.html` to inspect all five palettes in Close-up view.
+*Review Studio with a sample game. Press **K** to jump to the next key move or **P** to play out the position against Stockfish.*
 
 ## Installation
 
-### Chrome / Brave / Edge
-1. Download `chesscom-local-review-v2.6.1.zip` from the [**Latest Release**](https://github.com/c1yq/chesscom-local-review/releases/latest) and extract it to a permanent folder.
-2. Open `chrome://extensions` (or `brave://extensions` / `edge://extensions`) and enable **Developer mode**.
-3. Click **Load unpacked** and select the extracted folder (containing `manifest.json`).
+Choose the browser package below. GitHub’s automatic **Source code** downloads are for development. The [release checksums](https://github.com/c1yq/chesscom-local-review/releases/download/v2.9.3/SHA256SUMS.txt) cover both browser packages.
+
+### Chrome, Brave and Edge
+
+1. Download the [Chrome ZIP](https://github.com/c1yq/chesscom-local-review/releases/download/v2.9.3/chesscom-local-review-v2.9.3.zip) and extract it to a folder you can keep. The folder should contain `manifest.json`, `icons` and `src`.
+2. Open `chrome://extensions`, `brave://extensions` or `edge://extensions` and enable **Developer mode**.
+3. Select **Load unpacked**, choose the extracted folder and pin the green knight to the toolbar.
 4. Refresh any open Chess.com tabs.
 
-### Firefox / LibreWolf (128+)
-1. Download `chesscom-local-review-v2.6.1-firefox.xpi` from the [**Latest Release**](https://github.com/c1yq/chesscom-local-review/releases/latest).
-2. **Temporary install:** Open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on...** → select the `.xpi` (or `dist/firefox/manifest.json` from a local build).
-3. **Permanent install (LibreWolf / Firefox ESR / Dev Edition):** Set `xpinstall.signatures.required` to `false` in `about:config`, then go to `about:addons` → ⚙ → **Install Add-on From File...** → select the `.xpi`.
-4. Click the extension icon and press **Grant Site Access** if prompted, then refresh Chess.com.
+**Updating an existing installation?** Extract the new ZIP over the same folder, click **Reload** on the extension card and refresh Chess.com. Keeping the same folder preserves the unpacked extension's identity.
 
----
+### Firefox and LibreWolf 128+
 
-## Keyboard Shortcuts
+The [Firefox XPI](https://github.com/c1yq/chesscom-local-review/releases/download/v2.9.3/chesscom-local-review-v2.9.3-firefox.xpi) is an **unsigned testing build**. Standard Firefox requires [Mozilla signing](https://extensionworkshop.com/documentation/publish/signing-and-distribution-overview/) for permanent installation.
 
-### Chess.com Pages
-| Key | Action |
-|---|---|
-| `Alt+D` | Toggle Dark Board & Pieces |
+1. Save the XPI to disk. If Firefox tries to install it immediately, right-click the download link and choose **Save Link As**.
+2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on** and select the XPI. For a local build, select `dist/firefox/manifest.json`.
+3. Open the extension, choose **Grant Site Access** if prompted and refresh Chess.com.
 
-### Game Review Studio
-| Key | Action |
-|---|---|
-| `←` / `→` | Step back / forward one move |
-| `Home` / `End` | Jump to start / end of game |
-| `Space` | Toggle auto-play |
-| `A` | Switch between Review and Analysis tabs |
-| `1` / `2` / `3` | Play top 1–3 Stockfish lines (Analysis tab) |
-| `K` | Jump to next key moment |
-| `R` / `B` | Retry mistake / Show best move during retry |
-| `P` | Play vs Stockfish from current position |
-| `F` / `M` | Flip board / Toggle sound |
-| `Esc` | Exit modal, variation, retry, or Play vs Stockfish |
+[Temporary installations](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/) last until Firefox restarts. Repeat step 2 after a restart.
 
-### Free Puzzles Studio
-| Key | Action |
-|---|---|
-| `H` / `B` | Show hint / Show best move |
-| `R` / `S` | Retry failed move / Play out solution |
-| `Enter` / `Space` / `N` | Next puzzle (after solving) |
-| `←` / `→` / `Home` / `End` | Step through solved puzzle moves |
-| `F` / `M` | Flip board / Toggle sound |
+## Review your first game
 
----
+<img src="docs/screenshots/toolbar.png" align="right" width="252" alt="The toolbar with Game Review, Copy PGN, the recap icon and Night Board controls">
 
-## Fair Play & Privacy
+1. Open a **finished** game from your Chess.com archive. Click the knight and check that the result and both players appear.
+2. Choose **Game Review**. In the studio, select **Run Game Review** if prompted. Stockfish analyzes the game on your computer.
+3. Select **Start Review** to step through the moves. Use **Retry** to try another move, or **Show Moves** to see a suggested line.
+4. Return to the toolbar and choose **Save position** to add a note. **Notebook** holds up to 100 positions searchable by player, move or note.
 
-- **Strict anti-cheat gate:** Live engine analysis is **blocked** on your own active games, puzzles, and computer games. Game Review only unlocks after a game has ended; Spectator Eval Bar only activates when spectating other players.
-- **100% local engine:** Stockfish 19 Lite runs locally in WebAssembly workers inside your browser. No telemetry, no analytics, and no third-party tracking.
-- **Network calls:** Only talks to `chess.com` (to read your finished games / player stats), `lichess.org` (optional Lichess export & Daily puzzle), `explorer.lichess.ovh` (opening book), and `tablebase.lichess.ovh` (7-piece endgame tablebase).
+**Already use Chess.com's review?** In **Tools & Engine**, turn off **Free Game Analysis** or **Free Unlimited Puzzles** independently. You can still save positions, copy PGN and download a recap.
 
----
+<br clear="right">
 
-## Development & Building
+## Explore the tools
 
-Requires Node.js 18+.
+| Tool | What you can do |
+| --- | --- |
+| **Review Studio** | Compare accuracy estimates, inspect the evaluation graph and try alternate moves. With clock data, filter mistakes made under 10, 30 or 60 seconds. |
+| **Recent games** | Revisit up to 30 reviews, follow your accuracy trend and compare results by opening. |
+| **Puzzles** | Practice with 4,250 bundled Lichess puzzles, filter by theme and rating, play Puzzle Rush or revisit your own mistakes. |
+| **Night Board** | Choose Lunar, Grove, Iris, Copper or Slate. Set square and highlight colors, brightness, coordinates and shadows. Keep your Chess.com pieces or use the shaded vector set. |
+| **Player Stats** | Check recent results, streaks, head-to-head scores and rating trends. |
+| **Game recap** | Click the image icon beside **Copy PGN** to save a 1440 × 864 PNG of the final position. This works before analysis. Check the names and ratings before sharing. |
 
-```bash
-# Build Chrome .zip, Firefox .xpi, and unpacked dist/firefox/
+<details>
+<summary><strong>See a sample game recap</strong></summary>
+
+![Example PNG showing a checkmate on move 17, the final board and the two players](docs/screenshots/recap.png)
+
+</details>
+
+## Watch up to four games
+
+Open a few Chess.com games **as a spectator** in the same browser window. Leave those tabs open and choose **Multi-board** from the toolbar. Select up to four games under **Open games**. The room mirrors the boards every few seconds and highlights a move when it can verify the transition.
+
+![Four example spectator boards, favorite players and open games in the watch room](docs/screenshots/watch-room.png)
+
+- **Favorites & alerts** lets you follow up to eight usernames. Turn on **Notify me about live games** to request desktop notifications. Checks run about once a minute while the browser is running, so short games can be missed.
+- **Spectating** controls the optional evaluation bar, best-move arrow, explanations and swing alerts on eligible Chess.com spectator pages. Auto-Watch can follow a player into the next game.
+- **Missing a board?** Revisit the source tab and refresh the watch room. A suspended tab or an unverified spectator position can keep a board from appearing.
+
+## Fair play and privacy
+
+Game Review requires a finished game. The extension blocks spectator analysis during your own active games, Chess.com puzzles and computer play. The watch room mirrors positions without running an engine. The accuracy estimates and move labels come from this extension and may differ from Chess.com's results.
+
+| Data | Where it goes |
+| --- | --- |
+| Games, settings, notes and favorites | Stored in the browser's local extension storage. Stockfish runs locally in WebAssembly. |
+| Game and player details | Chess.com provides game data, player statistics and live presence. The watch room checks favorites while visible. Opting into alerts enables background checks. Board and piece assets can come from Chess.com and its asset servers. |
+| Positions and puzzles | Opening Explorer and endgame tablebase requests send a position in FEN format to Lichess services. Online puzzles also use Lichess. |
+| PGN export | Choosing **Open in Lichess** sends your game to Lichess. **Copy PGN** and the PNG recap work locally. |
+
+The extension uses tab access to find open games and scripting access to connect to Chess.com pages. Notifications are optional. No analytics or telemetry are included.
+
+<details>
+<summary><strong>Keyboard shortcuts</strong></summary>
+
+| Where | Keys | Action |
+| --- | --- | --- |
+| Chess.com | `Alt+D` | Toggle Night Board when the browser passes the shortcut to the page |
+| Review | `←` / `→`, `Home` / `End` | Step through moves or jump to either end |
+| Review | `Space`, `K`, `A` | Toggle playback, jump to a key move or switch to Analysis |
+| Review | `1` / `2` / `3` | Play an engine line in Analysis |
+| Review | `R`, `B`, `P` | Retry a move, reveal the retry solution or play Stockfish |
+| Review | `Esc`, `?` | Exit the current mode or show shortcut help |
+| Puzzles | `H`, `B`, `R`, `S` | Hint, best move, retry or play the solution |
+| Puzzles | `N`, `Enter` or `Space` | Next puzzle after solving |
+| Both studios | `F`, `M` | Flip the board or toggle sound |
+
+</details>
+
+## Build and test
+
+Use Node.js 18 or later. Packaging uses PowerShell on Windows and `zip` on macOS or Linux. Run these commands from the repository root.
+
+```sh
 node scripts/build-packages.js
-
-# Run the full verification suite (includes real Stockfish WASM tests)
 node tests/verify-extension.js
 ```
 
----
+The build produces a Chromium ZIP and an unsigned Firefox XPI in the project root, plus unpacked builds in `dist/chrome/` and `dist/firefox/`. The suite exercises both packaged backgrounds and the bundled Stockfish engine.
 
-## Credits & License
+For optional browser tests, install Playwright locally, set `BROWSER_EXE` to a Brave or Chromium executable and run `node tests/verify-toolbar.js` and `node tests/verify-watch.js`. The tests use temporary browser profiles and simulated Chess.com games.
 
-- **Engine:** [Stockfish 19 Lite (WASM)](https://stockfishchess.org/) — GPL-3.0
-- **Puzzles & Endgame/Opening APIs:** [Lichess](https://lichess.org/) (CC0 puzzle dataset, Opening Explorer, 7-piece Syzygy Tablebase)
-- **License:** [GNU General Public License v3.0](LICENSE)
+### Release checks
+
+Run `node scripts/release.js` to rebuild both packages, run the verification suite and publisher tests, and write `dist/SHA256SUMS.txt`. This command runs offline. The [v2.9.3 release notes](docs/release-v2.9.3.md) describe the two downloads and the changes since the previous release.
+
+## Credits and license
+
+[GNU GPL v3](LICENSE) · [Stockfish.js 19 Lite](https://github.com/nmrugg/stockfish.js) · [Stockfish](https://stockfishchess.org/) · [Lichess CC0 puzzle database](https://database.lichess.org/#puzzles)
+
+This is an independent community project. It is not affiliated with Chess.com or Lichess.

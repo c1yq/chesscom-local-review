@@ -400,7 +400,7 @@
    * Requests a fresh snapshot from page-bridge.js (MAIN world) and waits briefly for the reply.
    */
   function requestFreshMainWorldState(timeoutMs = 200) {
-    if (typeof window === 'undefined') return Promise.resolve(latestMainWorldState);
+    if (typeof window === 'undefined') return Promise.resolve(null);
     return new Promise((resolve) => {
       let done = false;
       const onState = (e) => {
@@ -408,16 +408,21 @@
         done = true;
         clearTimeout(timer);
         window.removeEventListener('CLGR_MAIN_WORLD_STATE', onState);
-        if (e?.detail && typeof e.detail === 'object') {
-          latestMainWorldState = e.detail;
-        }
-        resolve(latestMainWorldState);
+        try {
+          const state = typeof e.detail === 'string' ? JSON.parse(e.detail) : e.detail;
+          if (state && typeof state === 'object' && !Array.isArray(state)) {
+            latestMainWorldState = state;
+            resolve(state);
+            return;
+          }
+        } catch { /* Ignore malformed bridge payloads. */ }
+        resolve(null);
       };
       const timer = setTimeout(() => {
         if (done) return;
         done = true;
         window.removeEventListener('CLGR_MAIN_WORLD_STATE', onState);
-        resolve(latestMainWorldState);
+        resolve(null);
       }, timeoutMs);
 
       window.addEventListener('CLGR_MAIN_WORLD_STATE', onState);
@@ -1344,6 +1349,8 @@
     for (const [key, side] of [['White', 'white'], ['Black', 'black']]) {
       const name = pgn.match(new RegExp('\\[' + key + '\\s+"([^"]+)"\\]', 'i'))?.[1] || extraHeaders?.[key];
       if (name && name !== '?') players[side].username = name;
+      const rating = pgn.match(new RegExp('\\[' + key + 'Elo\\s+"(\\d{1,5})"\\]', 'i'))?.[1] || extraHeaders?.[key + 'Elo'];
+      if (/^\d{1,5}$/.test(String(rating))) players[side].rating = String(rating);
     }
     const userColor = resolveUserColor(detectLoggedInUserFallback(), players);
     const gameSignature = `${refKey}|${result}|${pgn.length}|${pgn.slice(-48)}`;
@@ -1703,7 +1710,7 @@
   let autoWatchInitialTimer = null;
   let autoWatchPollTimer = null;
   let autoWatchPollCount = 0;
-  let autoWatchPollInFlight = false;
+  let autoWatchRequest = null;
   let autoWatchCancelledForGame = null;
   let autoWatchFollowedPlayer = null;
   let autoWatchNavigated = false;
@@ -2247,24 +2254,7 @@
   }
 
   function isConsecutivePosition(before, after) {
-    if (!ChessLib?.ChessGame || !before || !after) return false;
-    const a = before.trim().split(/\s+/);
-    const b = after.trim().split(/\s+/);
-    if (a.length !== 6 || b.length !== 6 || a[1] === b[1]) return false;
-    if (Number(b[5]) !== Number(a[5]) + (a[1] === 'b' ? 1 : 0)) return false;
-    // Confirm legal adjacency even when the viewer jumps between variations.
-    try {
-      const game = new ChessLib.ChessGame(before);
-      const target = new ChessLib.ChessGame(after);
-      for (const move of game.legalMoves()) {
-        if (target.board[move.from] || !target.board[move.to]) continue;
-        const next = new ChessLib.ChessGame(before).move(move.uci)?.fenAfter?.split(' ');
-        // Sites can omit a non-capturable en passant square.
-        if (next && next[0] === b[0] && next[1] === b[1] && next[2] === b[2] &&
-            (next[3] === b[3] || b[3] === '-') && next[4] === b[4]) return true;
-      }
-    } catch {}
-    return false;
+    return Boolean(ChessLib?.moveBetweenPositions?.(before, after));
   }
 
   function evaluateSpectatorSwing(evalData, boardEl) {
@@ -2695,7 +2685,7 @@
     return false;
   }
 
-  function checkCurrentPageSpectatorGate() {
+  function checkCurrentPageSpectatorGate({ mirror = false } = {}) {
     if (typeof window === 'undefined' || typeof document === 'undefined') {
       return { allowed: false, reason: 'No DOM.', fen: null, boardEl: null, isFlipped: false, isWatchTabActive: false };
     }
@@ -2744,7 +2734,9 @@
     const pathname = window.location.pathname;
     const isLoggedOut = isVisibleLoggedOutUi();
     const gate = validateSpectatorEvalAllowed({
-      spectatorEvalBarEnabled: liveFeatureSettings.spectatorEvalBar !== false,
+      // A read-only mirror has no engine or eval bar. Player and route
+      // checks below still apply even when the viewer hides evaluations.
+      spectatorEvalBarEnabled: mirror || liveFeatureSettings.spectatorEvalBar !== false,
       pathname,
       hasBoard: Boolean(boardEl),
       fen,
@@ -2759,7 +2751,7 @@
       isLoggedOut,
       whiteUsername: players.white?.username || '',
       blackUsername: players.black?.username || '',
-      hasNativeEvalBar: hasVisibleNativeEvalBar(boardEl)
+      hasNativeEvalBar: !mirror && hasVisibleNativeEvalBar(boardEl)
     });
 
     const effectiveWatchTabActive =
@@ -2767,6 +2759,7 @@
 
     return {
       ...gate,
+      players, isGameOver,
       fen,
       boardEl,
       isFlipped,
@@ -2822,6 +2815,17 @@
     return 18;
   }
 
+  // Depth units are shared. Migrate the stored review depth when the
+  // spectator menu is the first control to write the modern format.
+  function withSpectatorDepth(settings, evalBarDepth) {
+    const next = { ...settings, evalBarDepth, depthUnit: 'moves' };
+    if (settings?.depthUnit !== 'moves') {
+      const plies = parseInt(settings?.depth, 10) || 16;
+      next.depth = Math.max(6, Math.min(18, Math.round(plies / 2)));
+    }
+    return next;
+  }
+
   async function setSpectatorDepthPreference(nextDepth) {
     liveFeatureSettings.evalBarDepth = nextDepth;
     lastSpectatorFenSent = null;
@@ -2835,13 +2839,8 @@
     try {
       if (typeof chrome !== 'undefined' && chrome.storage?.local) {
         const stored = await chrome.storage.local.get(['reviewSettings']);
-        await chrome.storage.local.set({
-          reviewSettings: {
-            ...(stored?.reviewSettings || {}),
-            evalBarDepth: nextDepth,
-            depthUnit: 'moves'
-          }
-        });
+        const reviewSettings = withSpectatorDepth(stored?.reviewSettings, nextDepth);
+        await chrome.storage.local.set({ reviewSettings });
       }
     } catch {}
     syncSpectatorEvalBar();
@@ -3314,7 +3313,8 @@
       autoWatchPollTimer = null;
     }
     autoWatchPollCount = 0;
-    autoWatchPollInFlight = false;
+    autoWatchRequest = null;
+    autoWatchActiveGameId = null;
     if (autoWatchHost) {
       autoWatchHost.remove();
       autoWatchHost = null;
@@ -3328,49 +3328,12 @@
     return /^\d{5,}$/.test(refId) ? refId : null;
   }
 
-  /**
-   * Extracts a player's active live numeric game ID from Chess.com's
-   * `/service/presence/users?ids=<uuid>` JSON payload.
-   */
-  function findNextGameIdInPresence(data, currentGameId) {
-    const users = data && Array.isArray(data.users) ? data.users : null;
-    if (!users) return null;
-    const currentStr = currentGameId != null ? String(currentGameId) : '';
-    for (const user of users) {
-      const games = user?.activityContext?.games;
-      if (!Array.isArray(games)) continue;
-      for (const game of games) {
-        const rawId = game?.numericId != null ? String(game.numericId).trim() : '';
-        if (/^\d{5,}$/.test(rawId) && rawId !== currentStr) {
-          return rawId;
-        }
-      }
-    }
-    return null;
+  const liveGames = typeof module !== 'undefined' && module.exports
+    ? require('../live-games.js') : globalThis.CLGRLiveGames;
+  function findNextGameIdInPresence(data, currentGameId, uuid) {
+    return liveGames.liveId(data, uuid, currentGameId);
   }
-
-  /**
-   * Fallback extractor for `/service/gamelist/top` JSON array: finds an
-   * in-progress game containing `username` with a different `legacyId`.
-   */
-  function findLiveGameIdInGamelist(games, username, currentGameId) {
-    if (!Array.isArray(games) || !username) return null;
-    const targetLower = String(username).trim().toLowerCase();
-    if (!targetLower) return null;
-    const currentStr = currentGameId != null ? String(currentGameId) : '';
-    for (const game of games) {
-      const legacyId = game?.legacyId != null ? String(game.legacyId).trim() : '';
-      if (!/^\d{5,}$/.test(legacyId) || legacyId === currentStr) continue;
-      const players = Array.isArray(game.players) ? game.players : [];
-      const hasPlayer = players.some(
-        (p) => String(p?.username || '').trim().toLowerCase() === targetLower
-      );
-      if (hasPlayer) {
-        return legacyId;
-      }
-    }
-    return null;
-  }
+  const findLiveGameIdInGamelist = liveGames.topId;
 
   async function resolveChessComPlayerUuid(username) {
     const key = String(username || '').trim().toLowerCase();
@@ -3380,7 +3343,7 @@
     }
     const res = await fetch(`https://www.chess.com/callback/user/popup/${encodeURIComponent(username)}`, {
       credentials: 'include',
-      cache: 'no-store'
+      cache: 'no-store', signal: AbortSignal.timeout(6000)
     });
     if (!res.ok) return null;
     const data = await res.json();
@@ -3394,9 +3357,9 @@
   async function findNextLiveGameForPlayer(username, currentGameId, includeTopFeed = true) {
     const currentStr = currentGameId != null ? String(currentGameId) : '';
 
-    // 1. Check game-over / rematch modal only (avoid sidebar watch lists or unrelated chat links)
+    // 1. Check explicit rematch links only (avoid sidebar watch lists or unrelated chat links)
     const rematchScope = document.querySelector(
-      '.game-over-modal-content, [data-cy="game-over-modal"], .board-modal-container, .rematch-banner'
+      '.rematch-banner, [data-cy="rematch-banner"], [data-cy="rematch"]'
     );
     if (rematchScope) {
       const domLinks = rematchScope.querySelectorAll('a[href*="/game/live/"], a[href*="/live/game/"]');
@@ -3415,11 +3378,11 @@
       if (uuid) {
         const presRes = await fetch(
           `https://www.chess.com/service/presence/users?ids=${encodeURIComponent(uuid)}`,
-          { credentials: 'include', cache: 'no-store' }
+          { credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(6000) }
         );
         if (presRes.ok) {
           const presJson = await presRes.json();
-          const nextFromPresence = findNextGameIdInPresence(presJson, currentStr);
+          const nextFromPresence = findNextGameIdInPresence(presJson, currentStr, uuid);
           if (nextFromPresence) return nextFromPresence;
         }
       }
@@ -3430,7 +3393,7 @@
     try {
       const topRes = await fetch('https://www.chess.com/service/gamelist/top?limit=150&from=0', {
         credentials: 'include',
-        cache: 'no-store'
+        cache: 'no-store', signal: AbortSignal.timeout(6000)
       });
       if (topRes.ok) {
         const topList = await topRes.json();
@@ -3487,6 +3450,7 @@
         switchBtn.onclick = (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
+          autoWatchRequest = null;
           autoWatchFollowedPlayer = otherPlayer;
           try { sessionStorage.setItem('clgr_auto_watch_player', otherPlayer); } catch {}
           renderAutoWatchPill(otherPlayer, player);
@@ -3530,7 +3494,8 @@
     }
 
     // Verify user is spectating (not playing their own game or on analysis/daily routes)
-    if (/^\/(analysis|puzzles|computer|play\/computer)(\/|$)/i.test(window.location.pathname || '')) {
+    if (pageState.hasLiveControls || pageState.isUserPlayingExplicit ||
+        /^\/(analysis|daily|game\/daily|puzzles|computer|play\/computer|play\/coach)(\/|$)/i.test(window.location.pathname || '')) {
       stopAutoWatchSpectator();
       return;
     }
@@ -3546,7 +3511,10 @@
     };
     const wName = cleanPlayerName(players.white?.username);
     const bName = cleanPlayerName(players.black?.username);
-    if (!wName && !bName) return;
+    if (!wName && !bName) {
+      stopAutoWatchSpectator();
+      return;
+    }
     if (me && (wName.toLowerCase() === me || bName.toLowerCase() === me)) {
       stopAutoWatchSpectator();
       return;
@@ -3574,11 +3542,12 @@
       autoWatchPollTimer = null;
     }
     if (autoWatchPollTimer) return;
+    autoWatchRequest = null;
     autoWatchActiveGameId = gameKey;
     autoWatchPollCount = 0;
 
     const pollOnce = async () => {
-      if (autoWatchPollInFlight || document.hidden || autoWatchNavigated || liveFeatureSettings.autoWatchGames !== true) {
+      if (autoWatchRequest || document.hidden || autoWatchNavigated || liveFeatureSettings.autoWatchGames !== true) {
         return;
       }
       if (++autoWatchPollCount > 450) {
@@ -3587,9 +3556,14 @@
       }
       const target = autoWatchFollowedPlayer;
       if (!target) return;
-      autoWatchPollInFlight = true;
+      const request = { href: window.location.href };
+      autoWatchRequest = request;
       try {
         const nextId = await findNextLiveGameForPlayer(target, currentGameId, autoWatchPollCount % 4 === 1);
+        // A slow response can arrive after dismissal, a player switch, or SPA navigation.
+        if (autoWatchRequest !== request || document.hidden || request.href !== window.location.href ||
+            autoWatchFollowedPlayer !== target || autoWatchActiveGameId !== gameKey ||
+            autoWatchCancelledForGame === gameKey) return;
         if (nextId && !autoWatchNavigated && liveFeatureSettings.autoWatchGames === true) {
           autoWatchNavigated = true;
           const label = autoWatchHost?.shadowRoot?.querySelector('.label');
@@ -3598,7 +3572,7 @@
           window.location.href = `https://www.chess.com/game/live/${nextId}`;
         }
       } catch {} finally {
-        autoWatchPollInFlight = false;
+        if (autoWatchRequest === request) autoWatchRequest = null;
       }
     };
 
@@ -3719,6 +3693,7 @@ ${pieceVarLines.join('\n')}
       html[data-clgr-night="true"] .coordinate-dark {
         fill: ${colors.coordDark} !important;
       }
+${settings.nightCoordinates === false ? 'html[data-clgr-night="true"] :is(wc-chess-board, chess-board, #board-single, #board-layout-chessboard) :is(.coordinates, .coordinate-light, .coordinate-dark) { visibility: hidden !important; }' : ''}
 ${pieceClassLines.join('\n')}
     `;
   }
@@ -4057,12 +4032,42 @@ ${pieceClassLines.join('\n')}
     document.addEventListener('click', onDocClickCloseSpectatorMenu);
 
     const onRuntimeMessage = (msg, _sender, sendResponse) => {
+      if (msg?.type === 'WATCH_BOARD_SNAPSHOT') {
+        if (_sender?.id !== chrome.runtime.id || _sender.url?.split('#')[0] !== chrome.runtime.getURL('src/watch/watch.html')) return false;
+        const href = window.location.href;
+        requestFreshMainWorldState(300).then(state => {
+          if (!state?.hasGameObject || !state.currentFen || state !== latestMainWorldState) {
+            sendResponse({ ok: false });
+            return;
+          }
+          const check = checkCurrentPageSpectatorGate({ mirror: true });
+          if (href !== window.location.href || !check.allowed || !check.fen) {
+            sendResponse({ ok: false });
+            return;
+          }
+          const side = player => ({
+            name: String(player.username || '').slice(0, 60),
+            rating: String(player.rating || '').slice(0, 8)
+          });
+          sendResponse({
+            ok: true, fen: check.fen, finished: check.isGameOver,
+            gameKey: detectChessComGameRef()?.id || window.location.pathname,
+            white: side(check.players.white), black: side(check.players.black)
+          });
+        }).catch(() => sendResponse({ ok: false }));
+        return true;
+      }
+
       if (msg && msg.type === 'EXTRACT_GAME_FOR_POPUP') {
         syncSpectatorEvalBar();
         syncPuzzlesPageLauncher();
         collectFinishedGamePayloadAsync()
           .then((res) => {
             syncSpectatorEvalBar();
+            // The popup checks this cursor against the finished PGN before use.
+            if (res?.ok && res.payload?.isFinished === true) {
+              res.boardFen = latestMainWorldState?.currentFen || null;
+            }
             sendResponse(res);
           })
           .catch((err) =>
@@ -4217,6 +4222,7 @@ ${pieceClassLines.join('\n')}
       parseThemeCssVariables,
       validateGameIsFinished,
       resolveUserColor,
+      withSpectatorDepth,
       isConsecutivePosition,
       validateSpectatorEvalAllowed,
       cleanSanFromMoveNode,

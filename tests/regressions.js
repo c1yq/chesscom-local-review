@@ -185,6 +185,21 @@ module.exports = async function regressions(test) {
     assert.equal(adjacent(fens[0], 'bad fen'), false);
   });
 
+  await test('Last move labels follow castling, promotion and captures but clear on jumps', () => {
+    const { moveBetweenPositions } = require('../src/review/js/chess.js');
+    const line = parsePgn('1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6 5. O-O *');
+    for (const move of line.moves) {
+      const match = moveBetweenPositions(move.fenBefore, move.fenAfter);
+      assert.equal(match.san, move.san);
+      assert.equal(match.fromSq, move.fromSq);
+      assert.equal(match.toSq, move.toSq);
+    }
+    const before = '7k/P7/8/8/8/8/8/K7 w - - 0 1';
+    const promotion = new ChessGame(before).move('a7a8n');
+    assert.equal(moveBetweenPositions(before, promotion.fenAfter).uci, 'a7a8n');
+    assert.equal(moveBetweenPositions(START_FEN, line.finalFen), null);
+  });
+
   await test('Both packaged backgrounds load and route save, summary and clear messages', async () => {
     const path = require('node:path');
     for (const browser of ['chrome', 'firefox']) {
@@ -196,6 +211,7 @@ module.exports = async function regressions(test) {
       const runtime = {
         getURL: (file) => 'extension://test/' + file,
         onInstalled: { addListener() {} },
+        onStartup: { addListener() {} },
         onMessage: { addListener: (fn) => listeners.push(fn) }
       };
       const local = {
@@ -203,11 +219,16 @@ module.exports = async function regressions(test) {
         async set(obj) { Object.assign(data, structuredClone(obj)); },
         async remove(keys) { keys.forEach((k) => delete data[k]); }
       };
-      const context = vm.createContext({ chrome: { runtime, storage: { local } }, URL, setTimeout, clearTimeout });
+      const hook = { addListener() {} };
+      const context = vm.createContext({ chrome: {
+        runtime, storage: { local, onChanged: hook },
+        permissions: { onAdded: hook, onRemoved: hook },
+        alarms: { onAlarm: hook }
+      }, URL, setTimeout, clearTimeout });
       context.self = context;
       const run = (file) => vm.runInContext(read(file), context, { filename: file });
       if (manifest.background.service_worker) {
-        context.importScripts = (file) => run(path.join(path.dirname(manifest.background.service_worker), file));
+        context.importScripts = (...files) => files.forEach(file => run(path.join(path.dirname(manifest.background.service_worker), file)));
         run(manifest.background.service_worker);
       } else {
         context.window = context;
@@ -229,6 +250,139 @@ module.exports = async function regressions(test) {
       assert.equal(data.latestGame, undefined);
       assert.equal(data.recentGames.length, 0);
     }
+  });
+
+  await test('Custom night colors, flat boards, coordinates and shadows stay independent', () => {
+    const night = require('../src/night.js');
+    const custom = {
+      nightCustom: true, nightLight: '#aabbcc', nightDark: '#112233', nightMark: '#ff8811',
+      nightGradient: false, nightCoordinates: false, nightShadow: 'off'
+    };
+    const colors = night.palette(custom);
+    assert.equal(colors.light, '#aabbcc');
+    assert.equal(colors.dark, '#112233');
+    assert.equal(colors.highlight, '#ff881172');
+    const flat = decodeURIComponent(night.board(custom));
+    assert.ok(flat.includes('#112233') && !flat.includes('offset=".48"'));
+    assert.notEqual(night.board(custom), night.board({ ...custom, nightGradient: true }));
+    assert.notEqual(night.pieces(custom).Q, night.pieces({ ...custom, nightShadow:'bold' }).Q);
+    assert.match(content.buildChessComNightModeCss(custom), /visibility: hidden/);
+    assert.equal(night.options({nightLight:'bad'}).nightLight, night.themes.lunar[1]);
+  });
+
+  await test('Repetition ignores unusable en passant targets and preserves actual FEN', () => {
+    const game = new ChessGame();
+    const history = [game.getFen()];
+    for (const move of ['e4','Nf6','Nf3','Ng8','Ng1','Nf6','Nf3','Ng8','Ng1']) {
+      assert.ok(game.move(move));
+      history.push(game.getFen());
+    }
+    assert.ok(history[1].includes(' e3 '));
+    assert.ok(game.isThreefoldRepetition());
+    assert.ok(game.isThreefoldRepetition(history));
+    assert.ok(!game.isThreefoldRepetition(history.slice(2)));
+    for (const [fen, legal] of [
+      ['4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1', true],
+      ['k3r3/8/8/3pP3/8/8/8/4K3 w - d6 0 1', false],
+      ['4k3/8/8/4P3/8/8/8/4K3 w - d6 0 1', false],
+      ['4k3/8/8/8/3Pp3/8/8/4K3 b - d3 0 1', true]
+    ]) {
+      const probe = new ChessGame(fen);
+      assert.equal(probe.getRepetitionKey() === probe.getPositionKey(), legal);
+      assert.equal(probe.getFen(), fen);
+      assert.equal(probe.legalMoves().some(m => m.isEnPassant), legal);
+    }
+    assert.ok(new ChessGame('7k/8/8/8/8/4b3/8/K1B3B1 w - - 0 1').isInsufficientMaterial());
+    assert.ok(!new ChessGame('7k/8/8/8/8/3b4/8/K1B3B1 w - - 0 1').isInsufficientMaterial());
+  });
+
+  await test('Auto-Watch and alerts skip completed games, daily games and mismatched accounts', () => {
+    const { liveId, topId } = require('../src/live-games.js');
+    const invalid = [{isDaily:true},{isFinished:true},{type:'computer'},{status:'completed'},
+      {result:'0-1'},{status:'aborted'},{isGameOver:true},{gameType:'daily'},{isAborted:true}];
+    const games = [...invalid, {}, {}].map((flags, i) => ({
+      ...flags, numericId: 100000+i, legacyId: 100000+i, players: [{username:'Alice'}]
+    }));
+    const current = String(games.at(-2).numericId);
+    const next = String(games.at(-1).numericId);
+    const users = [{uuid:'other',activityContext:{games:[{numericId:555555}]}},
+      {userUuid:'alice',activityContext:{games}}];
+    assert.equal(content.findNextGameIdInPresence({users}, current, 'alice'), next);
+    assert.equal(content.findLiveGameIdInGamelist(games, 'Alice', current), next);
+    assert.equal(liveId({users}, 'alice'), current);
+    assert.equal(liveId({users}, 'missing'), null);
+    assert.equal(topId(games, 'alice'), current);
+  });
+
+  await test('Favorite lookups reject other accounts, invalid games and duplicate names', () => {
+    const { names, liveId, topId } = require('../src/background/favorites.js');
+    assert.deepEqual(names(['Alpha', 'ALPHA', 'not valid', 44, 'Queen']), ['alpha','queen']);
+    const data = { users: [
+      { uuid:'one', activityContext: { games:[{numericId:'123456789'}] } },
+      { uuid:'two', activityContext: { games:[{numericId:'456789', isDaily:true}, {numericId:'abc'}, {numericId:'123987'}] } }
+    ] };
+    assert.equal(liveId(data, 'other'), null);
+    assert.equal(liveId(data, 'two'), '123987');
+    const game = {legacyId: 456789, players:[{username:'Alpha'}]};
+    assert.equal(topId([game], 'alpha'), '456789');
+    assert.equal(topId([{...game, status:'aborted'}], 'alpha'), null);
+    assert.equal(topId([{...game, isDaily:true}], 'alpha'), null);
+  });
+
+  await test('Favorites need permission, notify once per game and open the correct URL', async () => {
+    const data = { watchFavorites: ['alice','bob'], watchAlerts: false };
+    const hook = { addListener() {} };
+    let onMessage, onClick, url, activated, focused, granted = false;
+    let liveGame = 12345678;
+    const openTabs = [];
+    const notices = [];
+    const chrome = {
+      runtime: { getURL: path => 'test://extension/' + path, onInstalled: hook, onStartup: hook,
+        onMessage: { addListener(fn) { onMessage = fn; } } },
+      storage: { local: { get: async () => structuredClone(data),
+        set: async patch => Object.assign(data, structuredClone(patch)) }, onChanged: hook },
+      notifications: { onClicked: { hasListener: () => false, addListener(fn) { onClick = fn; } },
+        create: async id => notices.push(id) },
+      permissions: { onAdded: hook, onRemoved: hook, contains: async () => granted },
+      alarms: { onAlarm: hook }, tabs: {
+        query: async () => openTabs, create: opts => { url = opts.url; },
+        update: (id, opts) => { if (opts.active) activated = id; }
+      },
+      windows: { update: (id, opts) => { if (opts.focused) focused = id; } }
+    };
+    const fetch = async path => ({ok:true, json:async () => path.includes('popup/') ?
+      { uuid: path.split('/').pop() } : { users:[{ activityContext:{ games:[{ numericId:liveGame }] } }] } });
+    vm.runInNewContext(fs.readFileSync(require.resolve('../src/background/favorites.js'),'utf8'),
+      { chrome, fetch, AbortSignal, console, URL, CLGRLiveGames: require('../src/live-games.js') });
+    const check = (manual = false) => new Promise(resolve => {
+      assert.equal(onMessage({type:'CHECK_FAVORITES', manual}, {url:chrome.runtime.getURL('src/watch/watch.html')}, resolve), true);
+    });
+    assert.ok((await check()).ok);
+    assert.equal(notices.length, 0);
+    data.watchAlerts = true;
+    assert.ok((await check()).ok);
+    assert.equal(notices.length, 0);
+    granted = true;
+    assert.ok((await check()).ok);
+    assert.ok((await check()).ok);
+    assert.deepEqual(notices, ['clgr-live-12345678']);
+    await onClick('wrong-id');
+    assert.equal(url, undefined);
+    await onClick(notices[0]);
+    assert.equal(url, 'https://www.chess.com/game/live/12345678');
+    url = undefined;
+    openTabs.push({ id: 1, windowId: 7, url:'https://www.chess.com/game/live/123456789' },
+      { id: 2, windowId: 8, url:'https://www.chess.com/live/game/12345678/?tab=watch' });
+    await onClick(notices[0]);
+    assert.equal(activated, 2);
+    assert.equal(focused, 8);
+    assert.equal(url, undefined);
+    liveGame++;
+    for (const row of data.watchPresence) row.time -= 10000;
+    await check();
+    assert.equal(notices.length, 1);
+    await Promise.all([check(true), check(true)]);
+    assert.deepEqual(notices, ['clgr-live-12345678', 'clgr-live-12345679']);
   });
 
   await test('All five night boards and piece sets render consistently across surfaces', () => {
@@ -356,5 +510,121 @@ module.exports = async function regressions(test) {
       assert.equal(rushSecondsRemaining(end, end), 0);
       assert.equal(rushSecondsRemaining(end, end + 62000), 0);
     }
+  });
+
+  await test('On-board spectator menu preserves review depth when migrating legacy settings', () => {
+    const legacy = { depth: 16, workers: 4 };
+    const settings = content.withSpectatorDepth(legacy, 14);
+    assert.deepEqual(settings, { depth: 8, workers: 4, depthUnit: 'moves', evalBarDepth: 14 });
+    assert.equal(legacy.depth, 16);
+    assert.equal(content.withSpectatorDepth(settings, 'infinite').depth, 8);
+    assert.equal(content.withSpectatorDepth(undefined, 18).depth, 8);
+  });
+
+  await test('Popup palette edits preserve newer studio preferences and disabled actions', async () => {
+    const controls = new Map();
+    const make = () => ({
+      set className(value) { this.classList.items = new Set(value.split(' ')); },
+      options: [], classList: {
+        items: new Set(), add(k) { this.items.add(k); }, remove(k) { this.items.delete(k); },
+        contains(k) { return this.items.has(k); }, toggle(k, on) { on ? this.add(k) : this.remove(k); }
+      },
+      appendChild(o) { this.options.push(o); }, add(o) { this.options.push(o); },
+      addEventListener(name, fn) { this[name] = fn; }
+    });
+    const get = id => {
+      if (!controls.has(id)) controls.set(id, make());
+      return controls.get(id);
+    };
+    const data = { reviewSettings: { depth: 9, depthUnit: 'moves', workers: 5, showBestMove: false } };
+    let init, edit;
+    vm.runInNewContext(fs.readFileSync(require.resolve('../src/popup/popup.js'), 'utf8'), {
+      setTimeout, clearTimeout,
+      navigator: { hardwareConcurrency: 8 },
+      Option: class { constructor(text, value) { this.value = value; } },
+      document: { getElementById: get, querySelectorAll: () => [], createElement: make, addEventListener(event, fn) { init = fn; } },
+      window: { createNightEditor(el, toggle, initial, save) { edit = save; } },
+      chrome: { runtime: {}, tabs: { query: async () => [] }, storage: {
+        local: { get: async () => structuredClone(data), set: async patch => Object.assign(data, patch) }
+      } }
+    });
+    await init();
+    assert.equal(get('status-title').textContent, 'Ready to review');
+    assert.equal(get('popup-depth').value, '9');
+    data.reviewSettings.workers = 7;
+    edit({ nightDarkMode: true, nightTheme: 'grove' });
+    get('toggle-free-analysis').checked = false;
+    await get('toggle-free-analysis').change();
+    assert.equal(data.reviewSettings.workers, 7);
+    assert.equal(data.reviewSettings.showBestMove, false);
+    assert.equal(data.reviewSettings.nightTheme, 'grove');
+    assert.equal(data.playerStatsSettings, undefined);
+    assert.ok(get('studio-actions').classList.contains('hidden'));
+    assert.equal(get('status-title').textContent, 'No finished game');
+  });
+
+  await test('Notebook only selects replayed positions from a confirmed finished game', () => {
+    const { positions } = require('../src/popup/notebook.js');
+    const payload = { isFinished: true, result: '1-0', pgn: '1. e4 e5 2. Nf3 Nc6 1-0' };
+    const fen = parsePgn(payload.pgn).moves[1].fenAfter;
+    assert.equal(positions({ ...payload, isFinished: false }, fen), null);
+    assert.equal(positions({ ...payload, result: '0-1' }, fen), null);
+    assert.equal(positions({ ...payload, pgn: '1. e4 *' }, fen), null);
+    assert.equal(positions(payload, START_FEN).index, 0);
+    const data = positions(payload, fen.split(' ').slice(0, 2).join(' '));
+    assert.equal(data.index, 2);
+    assert.equal(data.moveCount, 2);
+    assert.equal(data.line[2].fen, fen);
+    assert.equal(data.line[2].label, 'After 1... e5');
+    assert.equal(positions(payload, 'unrelated').index, -1);
+    const repeated = positions({ ...payload, pgn: '1. Nf3 Nf6 2. Ng1 Ng8 1-0' },
+      START_FEN.split(' ').slice(0, 2).join(' '));
+    assert.equal(repeated.index, -1);
+  });
+
+  await test('Notebook edits preserve other players and never evict a note at capacity', () => {
+    const { upsert } = require('../src/popup/notebook.js');
+    const item = { players: 'A vs B', fen: START_FEN };
+    const first = upsert([], item, '  Review this  ');
+    assert.equal(first[0].note, 'Review this');
+    const second = upsert(first, { ...item, players: 'A vs C' }, 'other');
+    assert.equal(second.length, 2);
+    const full = Array.from({ length: 100 }, (_, i) => ({ ...item, players: String(i) }));
+    assert.throws(() => upsert(full, item, 'new'), /full/);
+    const edited = upsert(full, full[3], 'x'.repeat(300));
+    assert.equal(edited.length, 100);
+    assert.equal(edited[0].note.length, 280);
+  });
+
+  await test('PGN rejects stray closing braces and preserves move numbers from Black-to-move FEN', () => {
+    const { exportAnnotatedPgn } = require('../src/review/js/analyzer.js');
+    assert.throws(() => parsePgn('1. e4 } e5 *'), /brace/);
+    const fen = START_FEN.replace(' w ', ' b ').replace(/ 1$/, ' 22');
+    const game = parsePgn('[FEN "' + fen + '"]\n\n22... e5 23. e4 *');
+    assert.deepEqual(game.moves.map(m => m.moveNumber), [22, 23]);
+    const exported = exportAnnotatedPgn({ parsedGame: game, moves: game.moves });
+    assert.ok(exported.includes('22... e5 23. e4'));
+    assert.equal(parsePgn(exported).finalFen, game.finalFen);
+  });
+
+  await test('Empty and stale engine lines produce playable personal puzzles', () => {
+    const { extractPersonalMistakePuzzles } = require('../src/review/js/analyzer.js');
+    const game = parsePgn('1. e4 f6 1-0');
+    const move = game.moves[1];
+    move.classification = { key: 'mistake', deltaEp: 0.3 };
+    for (const pvUci of [[], ['f7f6', 'd2d4', 'b8c6']]) {
+      move.evalBefore = { bestMoveUci: 'e7e5', pvLines: [{ pvUci }] };
+      const [puzzle] = extractPersonalMistakePuzzles({ parsedGame: game, moves: game.moves }, 'b');
+      assert.deepEqual(puzzle.moves, ['e2e4', 'e7e5']);
+    }
+  });
+
+  await test('Popup width is independent of the tiny startup viewport and scrolls only once', () => {
+    const css = fs.readFileSync(require.resolve('../src/popup/popup.css'), 'utf8');
+    const page = css.match(/(?:^|\n)html\s*\{([^}]*)\}/)?.[1];
+    const frame = css.match(/\.popup-root\s*\{([^}]*)\}/)?.[1];
+    assert.match(page, /min-width:\s*376px/);
+    assert.doesNotMatch(css, /(?:width|inline-size)\s*:[^;{}]*\d(?:[sld]?vw|vi)\b/i);
+    assert.doesNotMatch(frame, /overflow(?:-y)?:\s*(auto|scroll)/);
   });
 };

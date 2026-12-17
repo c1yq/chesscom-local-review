@@ -1054,6 +1054,11 @@
     function loadPuzzleObject(puzzle) {
       if (!puzzle) return;
       const sid = ++state.puzzleSessionId;
+      clearDragGhost();
+      state.dragFromSq = null;
+      state.dragMoved = false;
+      state.suppressNextClick = false;
+      state.pendingSlideAnim = null;
       clearUserDrawings();
       els.promoOverlay.classList.add('hidden');
       state.retryPosition = null;
@@ -1291,15 +1296,22 @@
       els.puzzleRatingLabel.textContent = `Rating: ${puz.rating}`;
       revealThemeTags(puz);
 
-      if (state.mode === 'rush' && state.rushActive && solvedByUser) {
-        state.rushScore++;
-        state.solvedIds.add(puz.id);
+      if (state.mode === 'rush' && state.rushActive) {
+        // Revealing the answer used to strand a running clock on the
+        // post-solve controls. Assisted puzzles advance without a point.
+        const earned = solvedByUser && !state.hadMistakeOnCurrent;
+        if (earned) {
+          state.rushScore++;
+          state.solvedIds.add(puz.id);
+        } else {
+          setBanner('prompt', '↪', 'Practice only', 'No point for an assisted solve. Next puzzle coming up.');
+        }
         updateRushHud();
         const sidRush = state.puzzleSessionId;
         setTimeout(() => {
           if (state.puzzleSessionId !== sidRush || !state.rushActive) return;
           loadPuzzleObject(pickNextLocalPuzzle());
-        }, 380);
+        }, earned ? 380 : 1250);
         return;
       }
 
@@ -1395,7 +1407,11 @@
       if (!state.currentPuzzle || state.status !== 'solving') return;
       const sid = ++state.puzzleSessionId;
       state.hadMistakeOnCurrent = true;
-      state.streak = 0;
+      if (!state.rushActive) {
+        state.streak = 0;
+        updateStatsHeader(null);
+        savePuzzleProgress();
+      }
       state.status = 'animating';
       feedbackOverlay = null;
 
@@ -1515,10 +1531,8 @@
       const score = state.rushScore;
       const v = state.rushVariant;
       const isRecord = score > (state.rushBests[v] || 0);
-      if (isRecord) {
-        state.rushBests[v] = score;
-        savePuzzleProgress();
-      }
+      if (isRecord) state.rushBests[v] = score;
+      savePuzzleProgress();
       stopPuzzleRush(true);
       state.status = 'finished';
       state.selectedSq = null;
@@ -1941,6 +1955,14 @@
             applySyncedTheme(changes.lastSyncedTheme.newValue);
             renderBoard();
           }
+          if (changes.reviewSettings) {
+            const enabled = changes.reviewSettings.newValue?.playSounds !== false;
+            if (enabled !== state.playSounds) {
+              state.playSounds = enabled;
+              soundManager.setEnabled(enabled);
+              document.getElementById('btn-toggle-sound').style.opacity = enabled ? '1' : '0.4';
+            }
+          }
           if (!pendingNightWrites && changes.reviewSettings?.newValue) {
             const nextNight = window.CLGRNight.options(changes.reviewSettings.newValue);
             if (Object.keys(nextNight).some((key) => state[key] !== nextNight[key])) {
@@ -1953,7 +1975,7 @@
           if (Array.isArray(changes.myMistakePuzzles?.newValue)) {
             state.mistakePuzzles = changes.myMistakePuzzles.newValue;
             updateMistakesTabUi();
-            if (state.mode === 'mistakes' && !state.currentPuzzle && state.mistakePuzzles.length > 0) {
+            if (state.mode === 'mistakes' && state.status === 'idle' && state.mistakePuzzles.length > 0) {
               loadPuzzleObject(pickNextLocalPuzzle());
             }
           }

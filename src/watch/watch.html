@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watch room · Local Game Review</title>
+<link rel="icon" href="../../icons/icon32.png"><link rel="stylesheet" href="watch.css">
+</head><body>
+<header><img src="../../icons/icon48.png" width="38" height="38" alt=""><h1>Watch room</h1>
+<span id="count"></span><span id="sync" role="status">Checking open tabs…</span>
+<button id="refresh" title="Check open games and favorites">Refresh</button></header>
+<main>
+<section id="boards" aria-label="Spectator boards"></section>
+<section id="empty" hidden>
+  <div class="motif" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <h2>Watch up to four games</h2>
+  <p>Open a Chess.com game as a spectator and leave its tab open. The board will appear here automatically.</p>
+  <a class="green" href="https://www.chess.com/watch" target="_blank" rel="noopener">Browse Chess.com</a>
+</section>
+<aside>
+<section id="favorite-panel">
+<h2><span class="star" aria-hidden="true">★</span> Favorite players</h2>
+<form id="follow"><input id="username" placeholder="Chess.com username" aria-label="Chess.com username" maxlength="40" autocomplete="off" required><button class="green">Add</button></form>
+<div id="favorites"></div>
+<label class="bell"><input type="checkbox" id="alerts"> Notify me about live games</label>
+<p>With alerts on, the extension checks Chess.com about once a minute while your browser runs. Short games can be missed.</p>
+<div id="message" role="status"></div>
+</section>
+<section>
+<h2>Open games</h2>
+<div id="sources"></div>
+<form id="add-game"><input id="game-url" placeholder="Live game link or ID" aria-label="Live game link or ID" required><button>Open</button></form>
+<p>Only verified spectator tabs are mirrored. Keep each game tab open in this window. A highlight shows the last observed move.</p>
+<div id="game-error" role="status"></div>
+</section>
+</aside>
+</main>
+<template id="tile">
+<article>
+  <div class="player top"><i></i><strong></strong><small></small><button class="flip" title="Flip board" aria-label="Flip board">⇅</button><button class="visit" title="Go to game tab" aria-label="Go to game tab">↗</button></div>
+  <div class="board"></div>
+  <div class="player bottom"><i></i><strong></strong><small></small><span class="last" title="Last observed move"></span><span class="turn"></span></div>
+</article>
+</template>
+<script src="../night.js"></script><script src="../review/js/chess.js"></script><script src="watch.js"></script>
+</body></html>

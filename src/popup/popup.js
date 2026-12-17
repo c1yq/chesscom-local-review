@@ -1,11 +1,13 @@
 /**
- * Top-Right Browser Extension Popup for Chess.com Local Game Review (v2.4.1).
+ * Top-Right Browser Extension Popup for Chess.com Local Game Review.
  * - Opens games or Free Puzzles strictly in a NEW TAB inside the active browser window.
  * - Enforces anti-cheat lock when a live Chess.com game is still in progress.
  */
 (function () {
+  let persistChain = Promise.resolve();
   let detectedPayload = null;
   let currentWindowTab = null;
+  const notebook = window.PositionNotebook?.init(openExtensionPageInNewTab);
 
   const statusCard = document.getElementById('status-card');
   const statusTitle = document.getElementById('status-title');
@@ -61,6 +63,11 @@
       .filter((n) => n >= 1 && n <= Math.max(16, hw))
       .sort((a, b) => a - b);
 
+    const selected = Number(selectedVal);
+    if (Number.isInteger(selected) && selected > 0 && selected <= 32 && !valid.includes(selected)) {
+      valid.push(selected);
+      valid.sort((a, b) => a - b);
+    }
     workersSelect.innerHTML = '';
     const autoOpt = document.createElement('option');
     autoOpt.value = 'auto';
@@ -83,6 +90,7 @@
    * right next to the user's active tab.
    */
   async function openExtensionPageInNewTab(relativePathWithQuery) {
+    await persistChain;
     const url = chrome.runtime.getURL(relativePathWithQuery);
     let tab = currentWindowTab;
     if (!tab) {
@@ -124,43 +132,46 @@
     btnOpenPuzzles.classList.toggle('hidden', !toggleFreePuzzles.checked);
   }
 
+  function updateSummaries() {
+    const depth = evalDepthSelect.value;
+    document.getElementById('spectating-summary').textContent = !toggleSpectatorEval.checked
+      ? 'Eval off' : depth === 'infinite' ? 'Unlimited' : 'Depth ' + depth;
+    document.getElementById('player-summary').textContent = togglePlayerStats.checked
+      ? statsIntervalSelect.value.replace(/^last /, 'Last ') : 'Off';
+    document.getElementById('tools-summary').textContent = toggleFreeAnalysis.checked
+      ? 'Depth ' + depthSelect.value : toggleFreePuzzles.checked ? 'Puzzles' : 'Tools off';
+  }
+
+  function syncSpectatorSettings(settings) {
+    const raw = settings.evalBarDepth;
+    const depth = parseInt(raw, 10);
+    evalDepthSelect.value = ['infinite', 'unlimited', 0].includes(raw)
+      ? 'infinite'
+      : settings.depthUnit === 'moves' && [8, 12, 14, 18].includes(depth) ? String(depth) : '18';
+    toggleSpectatorEval.checked = settings.spectatorEvalBar !== false;
+    toggleEvalBestMove.checked = settings.spectatorShowBestMove !== false;
+    toggleAutoWatch.checked = settings.autoWatchGames === true;
+    toggleExplainBest.checked = settings.spectatorExplainMove !== false;
+    if (spectating) updateSpectatorStatus();
+  }
+
   async function loadQuickSettings() {
     const stored = await chrome.storage.local.get(['reviewSettings', 'playerStatsSettings']);
     const rawS = stored.reviewSettings || {};
     const ps = stored.playerStatsSettings || {};
-    const validEvalMoves = new Set([8, 12, 14, 18]);
     const migratedDepth = rawS.depthUnit === 'moves'
       ? Math.max(4, Math.min(20, parseInt(rawS.depth, 10) || 8))
       : Math.max(6, Math.min(18, Math.round((parseInt(rawS.depth, 10) || 16) / 2)));
-    const isInfEb = rawS.evalBarDepth === 'infinite' || rawS.evalBarDepth === 'unlimited' || rawS.evalBarDepth === 0;
-    const parsedEb = parseInt(rawS.evalBarDepth, 10);
-    const migratedEb = isInfEb
-      ? 'infinite'
-      : (rawS.depthUnit === 'moves' && validEvalMoves.has(parsedEb) ? parsedEb : 18);
-    const s = { ...rawS, depth: migratedDepth, evalBarDepth: migratedEb, depthUnit: 'moves' };
+    const s = { ...rawS, depth: migratedDepth };
 
-    let depthTouched = false;
     const hasDepthOpt = Array.from(depthSelect.options).some((o) => o.value === String(s.depth));
-    depthSelect.value = hasDepthOpt ? String(s.depth) : '8';
-    const ebDepth = s.evalBarDepth === 'infinite' ? 'infinite' : String(s.evalBarDepth || 18);
-    if (evalDepthSelect) {
-      evalDepthSelect.value = Array.from(evalDepthSelect.options).some((o) => o.value === ebDepth) ? ebDepth : '18';
-    }
+    if (!hasDepthOpt) depthSelect.add(new Option('Depth ' + s.depth, String(s.depth)));
+    depthSelect.value = String(s.depth);
     populateThreadOptions(s.workers || 'auto');
-
-    // Feature toggles default to ON unless explicitly set false
-    toggleSpectatorEval.checked = s.spectatorEvalBar !== false;
-    if (toggleEvalBestMove) {
-      toggleEvalBestMove.checked = s.spectatorShowBestMove !== false;
-    }
-    if (toggleAutoWatch) {
-      toggleAutoWatch.checked = s.autoWatchGames === true;
-    }
+    syncSpectatorSettings(s);
     const nightEditor = window.createNightEditor(document.getElementById('night-editor'), toggleNightMode, s, (settings) => {
-      window.CLGRNight.apply(document.documentElement, settings);
-      persistQuick(settings).catch(() => showError('Could not save your board settings.'));
+      saveChanges(settings);
     });
-    window.CLGRNight.apply(document.documentElement, s);
     const playerStatsOn = ps.enabled !== false && s.playerStatsEnabled !== false;
     if (togglePlayerStats) {
       togglePlayerStats.checked = playerStatsOn;
@@ -174,115 +185,242 @@
     }
     toggleFreePuzzles.checked = s.puzzlesEnabled !== false;
     if (toggleFreeAnalysis) toggleFreeAnalysis.checked = s.analysisEnabled !== false;
-    if (toggleExplainBest) toggleExplainBest.checked = s.spectatorExplainMove !== false;
     syncPuzzlesButtonVisibility();
 
-    let persistChain = Promise.resolve();
+    updateSummaries();
+    document.getElementById('home-menu').addEventListener('change', updateSummaries);
+    const edit = document.getElementById('edit-night');
+    const editor = document.getElementById('night-editor');
+    edit.addEventListener('click', () => {
+      editor.hidden = !editor.hidden;
+      edit.setAttribute('aria-expanded', String(!editor.hidden));
+      if (!editor.hidden) {
+        editor.querySelector('.night-design').open = true;
+        editor.parentElement.scrollIntoView({ block: 'start' });
+      }
+    });
+
+    // Capture only the changed fields before awaiting storage. Review Studio
+    // and the on-board controls share this record with the popup.
     let pendingNightWrites = 0;
-    const persistQuick = (eventOrSettings) => {
-      // Only a board edit owns the night fields. A queued write must never read
-      // an older selection echoed back through storage.onChanged.
-      const nightPatch = typeof eventOrSettings?.nightDarkMode === 'boolean'
-        ? window.CLGRNight.options(eventOrSettings) : null;
-      if (nightPatch) pendingNightWrites++;
-      syncPuzzlesButtonVisibility();
+    const pending = new Map();
+    function saveChanges(reviewPatch, statsPatch) {
+      const nightEdit = Object.hasOwn(reviewPatch, 'nightDarkMode');
+      if (nightEdit) pendingNightWrites++;
+      for (const key of Object.keys(reviewPatch)) pending.set(key, reviewPatch);
       const job = async () => {
         const latest = await chrome.storage.local.get(['reviewSettings', 'playerStatsSettings']);
-        const cur = latest.reviewSettings || {};
-        const curPs = latest.playerStatsSettings || {};
-        const wVal = workersSelect.value === 'auto' ? 'auto' : (parseInt(workersSelect.value, 10) || 'auto');
-        const rawEb = evalDepthSelect ? evalDepthSelect.value : '18';
-        const nextEbDepth = rawEb === 'infinite' ? 'infinite' : (parseInt(rawEb, 10) || 18);
-        const bestMoveEnabled = toggleEvalBestMove ? Boolean(toggleEvalBestMove.checked) : true;
-        const statsEnabled = togglePlayerStats ? Boolean(togglePlayerStats.checked) : true;
-        if (statsIntervalSelect) {
-          statsIntervalSelect.disabled = !statsEnabled;
-        }
-        const nextDepth = depthTouched || hasDepthOpt
-          ? (parseInt(depthSelect.value, 10) || 8)
-          : (parseInt(cur.depth, 10) || 8);
-        await chrome.storage.local.set({
-          reviewSettings: {
-            ...cur,
-            depth: nextDepth,
-            evalBarDepth: nextEbDepth,
-            depthUnit: 'moves',
-            workers: wVal,
-            spectatorEvalBar: Boolean(toggleSpectatorEval.checked),
-            spectatorShowBestMove: bestMoveEnabled,
-            showBestMove: cur.showBestMove !== false,
-            autoWatchGames: toggleAutoWatch ? Boolean(toggleAutoWatch.checked) : false,
-            ...nightPatch,
-            playerStatsEnabled: statsEnabled,
-            puzzlesEnabled: Boolean(toggleFreePuzzles.checked),
-            analysisEnabled: toggleFreeAnalysis ? Boolean(toggleFreeAnalysis.checked) : true,
-            spectatorExplainMove: toggleExplainBest ? Boolean(toggleExplainBest.checked) : true,
-            openMode: 'tab'
-          },
-          playerStatsSettings: {
-            ...curPs,
-            enabled: statsEnabled,
-            timeInterval: statsIntervalSelect ? statsIntervalSelect.value : (curPs.timeInterval || 'last 12 hours')
+        const current = latest.reviewSettings || {};
+        const updates = {};
+        if (Object.keys(reviewPatch).length) {
+          const reviewSettings = { ...current };
+          if (Object.hasOwn(reviewPatch, 'depth') || Object.hasOwn(reviewPatch, 'evalBarDepth')) {
+            if (current.depthUnit !== 'moves') {
+              reviewSettings.depth = Math.max(6, Math.min(18, Math.round((parseInt(current.depth, 10) || 16) / 2)));
+              reviewSettings.evalBarDepth = ['infinite', 'unlimited', 0].includes(current.evalBarDepth) ? 'infinite' : 18;
+              reviewSettings.depthUnit = 'moves';
+            }
           }
-        });
+          updates.reviewSettings = { ...reviewSettings, ...reviewPatch };
+        }
+        if (statsPatch) updates.playerStatsSettings = { ...latest.playerStatsSettings, ...statsPatch };
+        await chrome.storage.local.set(updates);
       };
-      persistChain = persistChain.then(job, job).finally(() => {
-        if (nightPatch) pendingNightWrites--;
+      persistChain = persistChain.then(job).catch(() => {
+        showError('Could not save your settings. Reopen the menu and try again.');
+      }).finally(() => {
+        if (nightEdit) pendingNightWrites--;
+        for (const key of Object.keys(reviewPatch)) {
+          if (pending.get(key) === reviewPatch) pending.delete(key);
+        }
       });
       return persistChain;
-    };
-
-    depthSelect.addEventListener('change', () => {
-      depthTouched = true;
-      persistQuick();
-    });
-    if (evalDepthSelect) evalDepthSelect.addEventListener('change', persistQuick);
-    workersSelect.addEventListener('change', persistQuick);
-    toggleSpectatorEval.addEventListener('change', persistQuick);
-    if (toggleEvalBestMove) toggleEvalBestMove.addEventListener('change', persistQuick);
-    if (toggleAutoWatch) toggleAutoWatch.addEventListener('change', persistQuick);
-    chrome.storage.onChanged?.addListener((changes, area) => {
-      if (area !== 'local' || !changes.reviewSettings || pendingNightWrites) return;
-      const next = changes.reviewSettings.newValue || {};
-      nightEditor.update(next);
-      window.CLGRNight.apply(document.documentElement, next);
-    });
-    if (togglePlayerStats) togglePlayerStats.addEventListener('change', persistQuick);
-    if (statsIntervalSelect) statsIntervalSelect.addEventListener('change', persistQuick);
-    toggleFreePuzzles.addEventListener('change', persistQuick);
-    if (toggleExplainBest) toggleExplainBest.addEventListener('change', persistQuick);
-    if (toggleFreeAnalysis) {
-      toggleFreeAnalysis.addEventListener('change', async () => {
-        await persistQuick();
-        primaryActions.classList.add('hidden');
-        studioActions.classList.add('hidden');
-        if (toggleFreeAnalysis.checked) await inspectCurrentChessComTab();
-      });
     }
+
+    depthSelect.addEventListener('change', () => saveChanges({ depth: Number(depthSelect.value) }));
+    evalDepthSelect.addEventListener('change', () => saveChanges({
+      evalBarDepth: evalDepthSelect.value === 'infinite' ? 'infinite' : Number(evalDepthSelect.value)
+    }));
+    workersSelect.addEventListener('change', () => saveChanges({ workers: Number(workersSelect.value) || 'auto' }));
+    toggleSpectatorEval.addEventListener('change', () => {
+      saveChanges({ spectatorEvalBar: toggleSpectatorEval.checked });
+      if (spectating) updateSpectatorStatus();
+    });
+    toggleEvalBestMove.addEventListener('change', () => saveChanges({ spectatorShowBestMove: toggleEvalBestMove.checked }));
+    toggleExplainBest.addEventListener('change', () => saveChanges({ spectatorExplainMove: toggleExplainBest.checked }));
+    toggleAutoWatch.addEventListener('change', () => saveChanges({ autoWatchGames: toggleAutoWatch.checked }));
+    togglePlayerStats.addEventListener('change', () => {
+      const enabled = togglePlayerStats.checked;
+      statsIntervalSelect.disabled = !enabled;
+      saveChanges({ playerStatsEnabled: enabled }, { enabled });
+    });
+    statsIntervalSelect.addEventListener('change', () => saveChanges({}, { timeInterval: statsIntervalSelect.value }));
+    toggleFreePuzzles.addEventListener('change', () => {
+      syncPuzzlesButtonVisibility();
+      saveChanges({ puzzlesEnabled: toggleFreePuzzles.checked });
+    });
+    toggleFreeAnalysis.addEventListener('change', async () => {
+      syncAnalysisUi();
+      await saveChanges({ analysisEnabled: toggleFreeAnalysis.checked });
+      if (toggleFreeAnalysis.checked) await inspectCurrentChessComTab();
+    });
+    chrome.storage.onChanged?.addListener((changes, area) => {
+      if (area !== 'local' || !changes.reviewSettings) return;
+      const next = changes.reviewSettings.newValue || {};
+      // Board controls also write these preferences. Keep pending popup edits
+      // visible when a slower, earlier storage notification arrives.
+      const merged = { ...next };
+      for (const [key, patch] of pending) merged[key] = patch[key];
+      if (pending.has('evalBarDepth')) merged.depthUnit = 'moves';
+      syncSpectatorSettings(merged);
+      updateSummaries();
+      const current = nightEditor.read();
+      const night = window.CLGRNight.options(next);
+      if (!pendingNightWrites && Object.keys(night).some(key => night[key] !== current[key])) {
+        nightEditor.update(night);
+      }
+    });
+  }
+
+  const recap = document.getElementById('save-recap');
+  recap.addEventListener('click', async () => {
+    if (recap.hidden || recap.disabled || !detectedPayload) return;
+    recap.disabled = true;
+    try { await window.downloadGameRecap(detectedPayload); }
+    catch { showError('Could not export the recap. Refresh the finished game and try again.'); }
+    finally { recap.disabled = false; }
+  });
+  document.getElementById('open-watch').addEventListener('click', () => openWatch(false));
+  document.getElementById('open-favorites').addEventListener('click', () => openWatch(true));
+  async function openWatch(favorites) {
+    if (actionBusy) return;
+    actionBusy = true;
+    try {
+      await persistChain;
+      const path = 'src/watch/watch.html';
+      const target = path + (favorites ? '#players' : '#multi');
+      const base = chrome.runtime.getURL(path);
+      const tabs = await chrome.tabs.query({ currentWindow: true });
+      const room = tabs.find(tab => tab.url?.split('#')[0] === base);
+      if (!room) return await openExtensionPageInNewTab(target);
+      await chrome.tabs.update(room.id, { active: true, url: chrome.runtime.getURL(target) });
+      window.close();
+    } catch { showError('Could not open the watch room.'); }
+    finally { actionBusy = false; }
+  }
+
+  const copyButton = document.getElementById('copy-pgn');
+  const copyLabel = document.getElementById('copy-label');
+  const manualPgn = document.getElementById('manual-pgn');
+  const scoreBoard = document.getElementById('scoreboard');
+  const gameBoard = document.getElementById('game-board');
+  const moveCount = document.getElementById('move-count');
+  let resetCopy;
+  let inspectionId = 0;
+
+  copyButton.addEventListener('click', async () => {
+    const id = inspectionId;
+    if (copyButton.hidden || !detectedPayload?.pgn) return;
+    const pgn = detectedPayload.pgn;
+    clearTimeout(resetCopy);
+    try {
+      await navigator.clipboard.writeText(pgn);
+      if (id !== inspectionId) return;
+      manualPgn.hidden = true;
+      copyLabel.textContent = 'Copied!';
+      resetCopy = setTimeout(() => { copyLabel.textContent = 'Copy PGN'; }, 1800);
+    } catch {
+      if (id !== inspectionId) return;
+      manualPgn.value = pgn;
+      manualPgn.hidden = false;
+      manualPgn.focus();
+      manualPgn.select();
+      copyLabel.textContent = 'Press Ctrl+C';
+    }
+  });
+
+  function showResult(payload, cursor) {
+    const replay = notebook?.setGame(payload, cursor);
+    const result = String(payload.result).trim();
+    const winner = result === '1-0' ? 'white' : result === '0-1' ? 'black' : null;
+    statusCard.className = 'status-card ready';
+    statusTitle.textContent = winner === 'white' ? 'White won' : winner === 'black' ? 'Black won' : 'Draw';
+    statusSubtitle.hidden = true;
+    for (const side of ['white', 'black']) {
+      const player = payload.players?.[side];
+      const name = document.getElementById(side + '-name');
+      name.textContent = name.title = player?.username || (side === 'white' ? 'White' : 'Black');
+      document.getElementById(side + '-rating').textContent = player?.rating || '';
+      document.getElementById(side + '-score').textContent = winner ? (side === winner ? '1' : '0') : '½';
+    }
+    scoreBoard.hidden = false;
+    if (!replay) {
+      statusSubtitle.hidden = false;
+      statusSubtitle.textContent = 'Could not replay the moves. Refresh the game to retry.';
+      return;
+    }
+    recap.hidden = copyButton.hidden = false;
+    const moves = replay.moveCount;
+    moveCount.textContent = moves + (moves === 1 ? ' move' : ' moves');
+    moveCount.hidden = false;
+    gameBoard.replaceChildren(window.PositionNotebook.board(replay.line.at(-1).fen, payload.orientation || 'white'));
+    gameBoard.hidden = false;
+  }
+
+  let spectating = false;
+  function updateSpectatorStatus() {
+    statusSubtitle.textContent = toggleSpectatorEval.checked
+      ? 'Spectator eval bar is on.'
+      : 'Spectator eval bar is off.';
   }
 
   async function inspectCurrentChessComTab() {
-    await inspectCurrentChessComTabInner();
-    syncAnalysisUi();
+    const id = ++inspectionId;
+    notebook?.setGame(null);
+    clearTimeout(resetCopy);
+    copyLabel.textContent = 'Copy PGN';
+    manualPgn.value = '';
+    scoreBoard.hidden = gameBoard.hidden = moveCount.hidden = recap.hidden = copyButton.hidden = manualPgn.hidden = true;
+    statusSubtitle.hidden = false;
+    statusCard.className = 'status-card loading';
+    statusTitle.textContent = 'Checking tab...';
+    statusSubtitle.textContent = '';
+    detectedPayload = null;
+    spectating = false;
+    primaryActions.classList.add('hidden');
+    studioActions.classList.add('hidden');
+    try {
+      await inspectCurrentChessComTabInner(id);
+    } catch {
+      if (id !== inspectionId) return;
+      statusCard.className = 'status-card';
+      statusTitle.textContent = 'Could not read this tab';
+      statusSubtitle.textContent = 'Try refreshing the page.';
+      studioActions.classList.remove('hidden');
+    }
+    if (id === inspectionId) syncAnalysisUi();
   }
 
   function syncAnalysisUi() {
-    if (toggleFreeAnalysis && !toggleFreeAnalysis.checked) {
+    if (!toggleFreeAnalysis.checked) {
       primaryActions.classList.add('hidden');
       studioActions.classList.add('hidden');
-      if (statusCard && statusSubtitle && !statusCard.classList.contains('locked')) {
-        statusSubtitle.textContent = 'Free Game Analysis is off.';
+      if (statusCard.classList.contains('idle')) {
+        statusCard.className = 'status-card';
+        statusTitle.textContent = 'No finished game';
+        statusSubtitle.textContent = 'Open a finished game to save a position, copy PGN or download a recap.';
       }
     }
   }
 
-  async function inspectCurrentChessComTabInner() {
+  async function inspectCurrentChessComTabInner(id) {
     const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (id !== inspectionId) return;
     currentWindowTab = activeTab || null;
 
     const isChessCom = Boolean(activeTab?.url && /^https:\/\/([^/]+\.)?chess\.com\//i.test(activeTab.url));
     if (!isChessCom || !activeTab?.id) {
-      statusCard.className = 'status-card';
+      statusCard.className = 'status-card idle';
       statusTitle.textContent = 'Ready to review';
       statusSubtitle.textContent = 'Open a finished game or import a PGN.';
       studioActions.classList.remove('hidden');
@@ -299,15 +437,22 @@
       } catch {}
     }
 
+    if (id !== inspectionId) return;
     if (res && res.theme) {
-      const prev = (await chrome.storage.local.get(['lastSyncedTheme'])).lastSyncedTheme || {};
-      await chrome.storage.local.set({ lastSyncedTheme: { ...prev, ...res.theme } });
+      try {
+        const prev = (await chrome.storage.local.get(['lastSyncedTheme'])).lastSyncedTheme || {};
+        if (id !== inspectionId) return;
+        await chrome.storage.local.set({ lastSyncedTheme: { ...prev, ...res.theme } });
+      } catch {
+        showError('Could not sync your Chess.com theme.');
+      }
     }
-
+    if (id !== inspectionId) return;
     const hasTerminalPayload = Boolean(
       res &&
       res.ok &&
       res.payload &&
+      res.isSpectating !== true &&
       res.isOngoing !== true &&
       res.isLiveGame !== true &&
       res.payload.isFinished === true &&
@@ -315,13 +460,7 @@
     );
     if (hasTerminalPayload) {
       detectedPayload = res.payload;
-      const w = res.payload.players?.white?.username || 'White';
-      const b = res.payload.players?.black?.username || 'Black';
-      const wR = res.payload.players?.white?.rating ? ` (${res.payload.players.white.rating})` : '';
-      const bR = res.payload.players?.black?.rating ? ` (${res.payload.players.black.rating})` : '';
-      statusCard.className = 'status-card ready';
-      statusTitle.textContent = `Finished Game (${res.payload.result})`;
-      statusSubtitle.textContent = `${w}${wR} vs ${b}${bR}`;
+      showResult(res.payload, res.boardFen);
       primaryActions.classList.remove('hidden');
       return;
     }
@@ -329,9 +468,8 @@
     if (res && res.isSpectating) {
       statusCard.className = 'status-card ready';
       statusTitle.textContent = 'Spectating Live Game';
-      statusSubtitle.textContent = toggleSpectatorEval.checked
-        ? 'Eval bar active on board.'
-        : 'Spectator Eval Bar is off.';
+      spectating = true;
+      updateSpectatorStatus();
       return;
     }
 
@@ -349,41 +487,48 @@
     }
 
     statusCard.className = 'status-card';
-    statusTitle.textContent = 'No Finished Game';
+    statusTitle.textContent = 'No finished game';
     const specHint =
       res?.spectatorReason && res.spectatorReason !== 'Route does not use spectator eval bar.'
         ? `Eval bar: ${res.spectatorReason}`
         : null;
+    if (!specHint && !res?.error) statusCard.className = 'status-card idle';
     statusSubtitle.textContent = specHint || res?.error || 'Open a finished game or paste a PGN.';
     studioActions.classList.remove('hidden');
   }
 
   let actionBusy = false;
   document.getElementById('btn-open-tab').addEventListener('click', async () => {
-    if (actionBusy || !detectedPayload) return;
+    if (actionBusy || !toggleFreeAnalysis.checked || !detectedPayload) return;
     actionBusy = true;
     try {
       await saveGameAndOpenInNewTab(detectedPayload);
+    } catch {
+      showError('Could not open this tool. Reopen the menu and try again.');
     } finally {
       actionBusy = false;
     }
   });
 
   document.getElementById('btn-open-studio').addEventListener('click', async () => {
-    if (actionBusy) return;
+    if (actionBusy || !toggleFreeAnalysis.checked) return;
     actionBusy = true;
     try {
       await openExtensionPageInNewTab('src/review/review.html');
+    } catch {
+      showError('Could not open this tool. Reopen the menu and try again.');
     } finally {
       actionBusy = false;
     }
   });
 
   btnOpenPuzzles.addEventListener('click', async () => {
-    if (actionBusy) return;
+    if (actionBusy || !toggleFreePuzzles.checked) return;
     actionBusy = true;
     try {
       await openExtensionPageInNewTab('src/puzzles/puzzles.html');
+    } catch {
+      showError('Could not open this tool. Reopen the menu and try again.');
     } finally {
       actionBusy = false;
     }
@@ -410,13 +555,66 @@
     });
   }
 
+  // Overlay the drag handle only when the browser can track content changes.
+  // Scrolling via keyboard, touch and wheel stays native.
+  function initScrollHandle() {
+    if (!window.ResizeObserver) return;
+    const handle = document.getElementById('scroll-handle');
+    const page = document.documentElement;
+    let travel = 0, range = 0, drag = null;
+
+    function position() {
+      const offset = range ? travel * Math.max(0, Math.min(1, window.scrollY / range)) : 0;
+      handle.style.transform = 'translateY(' + offset + 'px)';
+    }
+    function measure() {
+      const height = page.clientHeight;
+      range = page.scrollHeight - height;
+      const track = height - 2 * parseFloat(getComputedStyle(handle).top);
+      handle.hidden = range <= 1 || track <= 24 || !Number.isFinite(track);
+      if (handle.hidden) return;
+      const size = Math.max(24, track * height / page.scrollHeight);
+      travel = track - size;
+      handle.style.height = size + 'px';
+      position();
+    }
+    handle.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || drag) return;
+      handle.setPointerCapture(event.pointerId);
+      drag = { id: event.pointerId, y: event.clientY, scroll: window.scrollY };
+    });
+    handle.addEventListener('pointermove', event => {
+      if (event.pointerId !== drag?.id || !travel) return;
+      window.scrollTo(0, drag.scroll + (event.clientY - drag.y) * range / travel);
+    });
+    handle.addEventListener('lostpointercapture', () => { drag = null; });
+    window.addEventListener('scroll', position, { passive: true });
+    window.addEventListener('resize', measure);
+    window.matchMedia('(forced-colors: active)').addEventListener('change', measure);
+    new ResizeObserver(measure).observe(document.body);
+    page.classList.add('has-scroll-handle');
+    measure();
+  }
+
   document.addEventListener('DOMContentLoaded', async () => {
+    initScrollHandle();
     const manifest = chrome.runtime.getManifest?.();
     const vEl = document.getElementById('ext-version-pill');
     if (manifest?.version && vEl) vEl.textContent = `v${manifest.version}`;
 
+    // Keep newly opened settings in view inside the popup's height limit.
+    for (const section of document.querySelectorAll('.group')) {
+      section.addEventListener('toggle', () => {
+        if (section.open) section.scrollIntoView({ block: 'nearest' });
+      });
+    }
     await checkHostPermissions();
-    await loadQuickSettings();
-    await inspectCurrentChessComTab();
+    try {
+      await loadQuickSettings();
+      await inspectCurrentChessComTab();
+    } catch {
+      statusTitle.textContent = 'Settings unavailable';
+      showError('Could not load your settings. Reopen the extension to retry.');
+    }
   });
 })();

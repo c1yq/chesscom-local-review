@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Chess.com Local Game Review",
-  "version": "2.6.1",
+  "version": "2.9.3",
   "description": "Local Chess.com Game Review, Play vs Stockfish, Player Stats (W/L/D, Streaks, Sparkline & H2H), Spectator Eval Bar & Free Puzzles.",
   "browser_specific_settings": {
     "gecko": {
@@ -11,10 +11,12 @@
   },
   "permissions": [
     "storage",
+    "alarms",
     "unlimitedStorage",
     "tabs",
     "scripting"
   ],
+  "optional_permissions": ["notifications"],
   "host_permissions": [
     "https://*.chess.com/*",
     "https://*.chesscomfiles.com/*",
@@ -29,6 +31,8 @@
       "src/review/js/engine-pool.js",
       "src/offscreen/offscreen.js",
       "src/review/js/game-library.js",
+      "src/live-games.js",
+      "src/background/favorites.js",
       "src/background/service-worker.js"
     ]
   },
@@ -50,6 +54,7 @@
       "js": [
         "src/review/js/chess.js",
         "src/night.js",
+        "src/live-games.js",
         "src/content/content.js",
         "src/content/player-stats.js"
       ],
@@ -66,12 +71,14 @@
     "default_popup": "src/popup/popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
       "48": "icons/icon48.png",
       "128": "icons/icon128.png"
     }
   },
   "icons": {
     "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },

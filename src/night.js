@@ -8,10 +8,21 @@
     copper: ['Copper', '#ac8c75', '#513d38', '#ffc49a', '#f5dac7', '#291b1c', '#9be5e1'],
     slate:  ['Slate',  '#5d6675', '#272c35', '#b7c8df', '#cfd6e2', '#11161f', '#f2cb7c']
   };
+  const color = (value, fallback) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
+    ? value.toLowerCase() : fallback;
   function options(s = {}) {
+    const theme = Object.hasOwn(themes, s.nightTheme) ? s.nightTheme : 'lunar';
+    const preset = themes[theme];
     return {
       nightDarkMode: s.nightDarkMode === true,
-      nightTheme: Object.hasOwn(themes, s.nightTheme) ? s.nightTheme : 'lunar',
+      nightTheme: theme,
+      nightCustom: s.nightCustom === true,
+      nightLight: color(s.nightLight, preset[1]),
+      nightDark: color(s.nightDark, preset[2]),
+      nightMark: color(s.nightMark, preset[6]),
+      nightGradient: s.nightGradient !== false,
+      nightCoordinates: s.nightCoordinates !== false,
+      nightShadow: ['off', 'soft', 'bold'].includes(s.nightShadow) ? s.nightShadow : 'soft',
       nightBrightness: Math.min(120, Math.max(75, Math.round(Number(s.nightBrightness) || 100))),
       nightKeepPieces: s.nightKeepPieces === true
     };
@@ -22,12 +33,17 @@
     ).join('');
   }
   function palette(settings) {
-    const { nightTheme, nightBrightness } = options(settings);
-    const [name, a, b, accent, rim, ink, mark] = themes[nightTheme];
-    const light = shade(a, nightBrightness / 100);
-    const dark = shade(b, nightBrightness / 100);
-    const coordLight = parseInt(light.slice(3, 5), 16) < 116 ? '#f5f8ff' : '#09121b';
-    return { name, light, dark, accent, rim, ink, coordLight, coordDark: rim,
+    const o = options(settings);
+    const [label, a, b, accent, rim, ink, presetMark] = themes[o.nightTheme];
+    const name = o.nightCustom ? 'Custom' : label;
+    const mark = o.nightCustom ? o.nightMark : presetMark;
+    const light = shade(o.nightCustom ? o.nightLight : a, o.nightBrightness / 100);
+    const dark = shade(o.nightCustom ? o.nightDark : b, o.nightBrightness / 100);
+    function contrast(hex) {
+      const [r, g, b] = hex.slice(1).match(/../g).map(part => parseInt(part, 16));
+      return .299 * r + .587 * g + .114 * b < 126 ? '#f5f8ff' : '#09121b';
+    }
+    return { name, light, dark, accent, rim, ink, coordLight: contrast(light), coordDark: contrast(dark),
       highlight: mark + '72', mark };
   }
   function svgUri(svg) {
@@ -36,9 +52,13 @@
   let lastBoard;
   function board(settings) {
     const { light, dark } = palette(settings);
-    if (lastBoard?.key === light + dark) return lastBoard.uri;
+    const shaded = options(settings).nightGradient;
+    const key = light + dark + shaded;
+    if (lastBoard?.key === key) return lastBoard.uri;
     // One light source across the board. No seams at fractional zoom.
-    const gradient = (id, color) =>
+    const gradient = (id, color) => !shaded
+      ? '<linearGradient id="' + id + '"><stop stop-color="' + color + '"/></linearGradient>'
+      :
       '<linearGradient id="' + id + '" x2=".28" y2="1"><stop stop-color="' + shade(color, 1.055) +
       '"/><stop offset=".48" stop-color="' + color + '"/><stop offset="1" stop-color="' + shade(color, .935) + '"/></linearGradient>';
     const uri = svgUri('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800">' +
@@ -47,7 +67,7 @@
       '<path fill="white" d="M0 0h100v100H0zM100 100h100v100H100z"/></pattern>' +
       '<mask id="light"><rect width="800" height="800" fill="url(#grid)"/></mask></defs>' +
       '<rect width="800" height="800" fill="url(#b)"/><rect width="800" height="800" fill="url(#a)" mask="url(#light)"/></svg>');
-    lastBoard = { key: light + dark, uri };
+    lastBoard = { key, uri };
     return uri;
   }
 
@@ -88,8 +108,9 @@
   };
   const sets = new Map();
   function pieces(settings) {
-    const { nightTheme } = options(settings);
-    if (sets.has(nightTheme)) return { ...sets.get(nightTheme) };
+    const { nightTheme, nightShadow } = options(settings);
+    const key = nightTheme + nightShadow;
+    if (sets.has(key)) return { ...sets.get(key) };
     const { ink, rim } = palette(settings);
     const map = {};
     for (const ch of 'PNBRQKpnbrqk') {
@@ -113,7 +134,7 @@
             <stop stop-color="${fill}"/><stop offset="1" stop-color="${base}"/>
           </linearGradient>
         </defs>
-        <ellipse cx="32" cy="56.8" rx="21" ry="3" fill="#060b17" opacity=".24"/>
+        <ellipse cx="32" cy="56.8" rx="21" ry="3" fill="#060b17" opacity="${nightShadow === 'off' ? 0 : nightShadow === 'bold' ? .62 : .24}"/>
         <g fill="url(#stone)" stroke="${stroke}" stroke-width="${white ? 2.1 : 1.9}" stroke-linecap="round" stroke-linejoin="round">
           <path d="${body}"/>
           ${jewels.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="2.85"/>`).join('')}
@@ -124,13 +145,15 @@
       </svg>`;
       map[ch] = svgUri(svg.replace(/>\s+</g, '><'));
     }
-    sets.set(nightTheme, map);
+    sets.set(key, map);
     return { ...map };
   }
 
   function apply(rootEl, settings) {
     const opts = options(settings);
     const colors = palette(opts);
+    if (opts.nightDarkMode && !opts.nightCoordinates) rootEl.dataset.nightHideCoords = 'true';
+    else delete rootEl.dataset.nightHideCoords;
     if (opts.nightDarkMode) rootEl.dataset.night = opts.nightTheme;
     else delete rootEl.dataset.night;
     for (const key of ['accent','ink','rim','mark','coordLight','coordDark']) {

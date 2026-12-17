@@ -35,7 +35,7 @@ p{margin:0 0 24px;color:var(--text-secondary)}
 @media(max-width:820px){main{grid-template-columns:1fr;max-width:530px}aside>small{display:none}h1{font-size:30px;margin:0 0 5px}p{font-size:13px;margin:0 0 12px}body{align-items:start}}
 </style></head>
 <body><main><div id="board" role="img" aria-label="Sample chess position"></div>
-<aside><small>Local Game Review &nbsp; / &nbsp; 2.6.1</small><h1>Night board</h1>
+<aside><small>Local Game Review &nbsp; / &nbsp; 2.9.3</small><h1>Night board</h1>
 <p>Try a palette and adjust the square brightness. Your extension settings stay unchanged.</p>
 <input hidden id="toggle" type="checkbox" checked><div class="night-editor" id="editor"></div>
 <div class="actions"><button id="position">Starting position</button><button id="flip">Flip board</button><button id="zoom" aria-pressed="false">Close-up</button></div></aside></main>
@@ -81,4 +81,4 @@ document.querySelector('#zoom').onclick=()=>{setZoom(!closeup);render(editor.rea
 document.querySelector('#position').onclick=(e)=>{setZoom(false);position=1-position;e.target.textContent=position?'Starting position':'Ruy Lopez';render(editor.read())};
 render(editor.read());
 </script></body></html>`;
-fs.writeFileSync(path.join(root, 'night-board-preview-v2.6.1.html'), html);
+fs.writeFileSync(path.join(root, 'night-board-preview-v2.9.3.html'), html);
